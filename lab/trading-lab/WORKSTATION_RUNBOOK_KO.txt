@@ -1,0 +1,58 @@
+워크스테이션 자동 연구 운영
+
+확정 프로젝트 경로
+/home/ssd-990/soobeenkim/icaif_competition_tradingagent_2026
+
+실제 실행본은 lab/trading-lab, 새 결과는 runs/remote, 보존 원본은 source와 external, 전송 검증은 migration 아래에 있습니다. 원본 Mac 경로는 과거 기록의 식별자로 남아 있으며 Linux 실행본은 TRADING_PROJECT_ROOT를 사용합니다.
+
+서비스 상태 확인 — 워크스테이션 터미널
+systemctl --user status icaif-research.service icaif-dashboard.service
+journalctl --user -u icaif-research.service -n 50 --no-pager
+
+일시 중지 / 재개
+systemctl --user stop icaif-research.service
+systemctl --user start icaif-research.service
+
+서비스 제어
+lab/trading-lab/service/control.json의 enabled=false는 현재 반복의 종료를 요청하고 다음 연구 실행을 막습니다. API 예산0, auto_promote=false, 각 GPU 작업600초·40epoch, 동시4GPU 이하를 유지합니다. systemd user linger로 SSH와 Mac 연결이 종료돼도 워크스테이션의 서비스가 유지됩니다. 워크스테이션 전원·인터넷·ChatGPT 로그인과 사용 한도가 필요합니다.
+
+대시보드
+워크스테이션에서 http://127.0.0.1:8765/ 에 접속합니다. 현재 Mac 주소도 SSH 포워딩으로 워크스테이션을 보여줍니다. 연결이 종료된 후 다시 보려면 Mac 터미널에서 ssh -N -L 8765:127.0.0.1:8765 166.104.16.108 로 연결하고 창을 유지합니다. 외부 공개 포트는 열지 않았습니다.
+
+실제 agent·실험 기록
+lab/trading-lab/service/state.json — 실제 감독 PID·반복·상태·회신 수
+lab/trading-lab/service/results.jsonl — 반복별 감독 검산 결과
+lab/trading-lab/service/iterations/<id>/ — 가설/구현/검토/판정/실제 Codex 사건/agent telemetry
+runs/remote/<run>/workers/<job>/ — GPU 학습·모델·원장·독립 검산
+
+세 역할은 모델·전략, 규정, 독립 검증입니다. 매 반복 새 세션으로 만들고 직접 양방향6방향 교환 및 현재 가설 SHA와 연결된 실제 완료 회신을 요구합니다. 암호화된 메시지는 전달·대상 확인과 본문 검증을 구분하고 복호화하지 않습니다.
+
+범위와 판정
+기존 후보는 보존하고 공식 제출·주문·자동 후보 교체는 하지 않습니다. 2024 개발 구간만 자동 선택에 사용하고 2025는 이미 노출된 닫힌 진단으로 추가 평가하지 않습니다. 일별 proxy는 공식7라운드 점수나 종전6.020%와 직접 비교하지 않습니다. 수익·Sharpe·낙폭·회전율을 같이 보고 일부 상충을 종합 승리로 표시하지 않습니다. 계좌 검산 PASS와 성능 우위를 구분합니다.
+
+전송 범위
+코드·원본 데이터·모델·과거 실험·문헌·검토 기록·UI를 옮겼고 Linux 전용 환경을 새로 설치했습니다. 인증정보·API키·Mac native 환경·캐시는 전송에서 제외했습니다. 원본부터 없던 두 fixture 체크포인트는 끊어진 링크 상태와 근거를 보존했으며 새로 만들어진 모델이라고 표시하지 않습니다.
+
+정기 점검
+이 채팅에 시간마다 읽기 전용 상태 점검을 연결했습니다(automation ID: icaif). 의미 있는 성능 변화·실행 차단·사용자 조치가 필요한 오류만 보고합니다. Codex 앱과 Mac이 실행 중일 때 상태를 확인하며, 원격 실험 서비스의 실행은 이 점검과 독립적입니다. SSH 확인이 불가능한 상태를 서비스 중단으로 단정하지 않습니다.
+
+근거 부족 대기와 새 근거 재개
+독립 검증된 requested_supervisor_state=근거 부족 대기는 영구 저장되어 재시작 뒤에도 유지됩니다. 대기 중에는 같은 실험 검토를 반복하지 않습니다. 제한된 자동 근거 탐색으로 최신 1차 문헌·훈련 실패 원인을 조사하고 검산된 새 근거만 게시합니다. 탐색 최대900초·최소1시간 간격·24시간내6회·근거 없음 시1/2/4/6시간 간격이며 탐색 중 GPU 학습은 하지 않습니다. research-evidence/artifacts의 실제 새 연구자료와 research-evidence/requests의 경로·SHA·이유를 갖는 요청으로만 재개합니다. 새 근거 하나가 반복 하나를 허용한 뒤 다시 대기하며 같은 내용·이름 변경·운영log 변화는 재개 근거가 아닙니다. 자세한 형식과 범위는 EVIDENCE_WAIT_FIX_KO.txt에 있습니다. state.json의 next_cycle_at=null은 예약된 연구 실행이 없다는 뜻이고 next_check_at은 가벼운 파일 확인 시각입니다.
+
+자동 새 근거 탐색: service/discovery-control.json의 예산, service/discovery-state.json의 실제 상태·의미ID원장, service/discovery/attempts/<id>의 문헌/훈련진단/실제역할 기록을 확인합니다. 같은 논문 버전과 입력SHA+질문+방법의 재실행은 새 근거가 아닙니다. 게시 전 의미ID 예약, 재시작 한도 보존, 보호경계 오류 차단을 적용합니다. 대시보드 상단 새 근거 탐색과 아래 최근 실험의 ID는 다를 수 있습니다. 최신 운영은 AUTONOMOUS_EVIDENCE_RESEARCH_KO.txt를 참고하세요.
+
+7회 연구 검토와 후속 실제 실험 —2026-10-11 갱신
+7회는GPU0/RESEARCH_ONLY였고, 이후별도stateful_holdings_v1에서GPU6작업·동일40epoch/3seed·독립감사6개PASS를확인했다. 결과는service/external-experiment.json과iterations/stateful_holdings_v1/paired-results.json이다. 전시드종합개선false이며훈련민감도새근거로다음단일감독기반복8(20261011T074749Z-8)이시작됐다. 최신부모위임/실행은그반복의canonical기록으로확인한다.
+상태형stateful_v2는remote-service/stateful-interface-registry.json의SHA9aa90145c6854ae2ad1a276b72d102af7b59de4aa56d54c8cc675e4b09b28417로감독기가고정한다. 기존audit.py는보존하고,명시적두입력/실제배율/독립계좌/equal31기준/13개입력SHA를별도independent_audit.py로검사한다. 새backend의native코드가드는등록프로필로만연결하며미등록구조를자동승인하지않는다.
+비교표는seventh-experiment/COMPARISON_KO.txt와JSON검산자료를참조한다. 과거모델과평가조건만같고,새두arm은구조·초기값·epoch·목적까지대응비교다. 원본후보1676파일전후보존PASS/API0/2025추가평가0/자동승격false를확인했다.
+
+8회 결과와9회 재개 —2026-10-11 17:11 KST 확인
+8회20261011T074749Z-8은9개실제CUDA학습·9개독립감사·최종감독검산PASS 및 원본1676파일보존을완료했다. state_scale31의3seed평균은수익22.645926%/Sharpe1.757316/MDD7.944185%/TO3.212473%다. 대응real1의평균수익22.646984%보다소폭낮고시드별상충으로종합개선false다. real/zero는앞선준비실험6개의재현이며새독립표본으로세지않는다.
+새train708한정진단은비용수치부정합이매우작다는반증과,같은loss값에서이전목표비용기울기경로를끊으면출력leaf기울기가약9.4%달라지는신규기작을검산했다. 실제parameter업데이트·성과개선증거는아니다. 원자료컨테이너바이트추출이있었으나2025시장행분석/추론/평가/선택은0이다.
+근거cycle8-cost-gradient-training-v1을기존EvidenceGate에게시했고단일감독기가17:11KST에소비하여9회20261011T081102Z-9를시작했다. 9회는새역할의가설·사전등록검토단계로GPU학습완료를주장하지않는다. 상세비교는eighth-experiment/COMPARISON_KO.txt,새진단/검산은eighth-experiment-analysis의JSON과원격lab/trading-lab/research-analysis/cycle8-cost-gradient-v1에보존한다. 원본후보보존/API0/자동승격false/공식주문없음을유지한다.
+
+
+2026-10-11 최종 종료 확인
+사용자 요청에 따라 9회 학습 결과 검토 후 자동 연구/탐색을 종료했다. 연결 단절 중 완료된10회는 연구 전용이며 새 학습0건이다. 연구 서비스 inactive/disabled, 두 control enabled=false, 프로젝트 학습/Codex 잔여0개,1,676개 보존 해시 일치. 대시보드 active,정기 점검 automation icaif PAUSED. 새 근거가 생겨도 자동 재개하지 않는다.
+9회 기각: 대응3시드 평균 return22.562774%,SR1.740916,MDD8.000466%,일별TO4.020685%; 대조군22.646984%,1.749484,7.986042%,3.251488%. 기존7라운드6.020%와 직접 비교 금지.
+기존최신후보 유지.181결정 비중차0/17운영tests 통과.원격 공식후보 생성자 httpx 누락 및 원본 유료LLM 기본 경로 때문에 즉시0원 제출 준비 미완료.전체 보고서 outputs/trading-lab/final-review/FINAL_REVIEW_KO.txt,원격 lab/trading-lab/final-review/FINAL_REVIEW_KO.txt.대시보드홈은 최종검토,기존상세는/index.html.공식제출/주문0.

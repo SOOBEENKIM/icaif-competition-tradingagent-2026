@@ -1,0 +1,100 @@
+모델·전략 심층 조사 — 2026-10-11 KST
+상태: 문헌 검토 완료, 후보 보존. 신규 학습·외부 LLM 호출·주문 없음.
+
+권고: 우선 같은 cutoff의 Ridge/얕은 LightGBM과 보존 정책을 공정 비교할 계약을 만들고, 기존 예측기의 비용·위험·guard 기여를 분리한다. Graph/MASTER는 조건부 후순위, 새 PPO와 큰 LLM 교체는 현재 우선순위에서 제외한다. 이는 실행 전 검증 가설이며 성능을 약속하지 않는다.
+
+현재 자료에서 해결해야 할 문제
+- 2025 Graph RankIC: -0.0156503481 / -0.0391089646. 최종 Graph는 target 2025-12-31까지 refit되어 다른 과거 기간이 자동으로 미관측 시험이 되지 않는다.
+- 냉시작77/77라운드와 10월8–9일14/14라운드는 baseline과 최종 거래·계좌·fee가 동일하다. Graph 계산 로그와 실제 기여를 나눠야 한다.
+- 10월8–9일 보존 후보 수익률 -0.352358% vs equal31 +0.522714%. 현재59정책×4시나리오는 개발 선택 자료이며 독립4시험이 아니다.
+- Sharpe10.30은104기간, 샘플표준편차와 sqrt1764=42 연율화. 논문 Sharpe와 숫자 크기를 비교할 수 없다.
+근거: validation-audit.json findings graph_audit/guard_overrides_graph/validation_loss/sharpe_scope/reused_periods.
+
+1차 자료 검토 (정확한 원문 숫자·기간·비용은 model-research.json)
+
+[1] DeepAries: Adaptive Rebalancing Interval Selection for Enhanced Portfolio Selection
+원문: https://arxiv.org/pdf/2510.14985
+재현 코드: https://github.com/dmis-lab/DeepAries
+핵심: iTransformer encoder + joint PPO interval and allocation; ex-post best-horizon reward shaping is training-only
+대회 직접 비교: 불가. SR scaling incompatible with competition Sharpe sqrt1764 unless recomputed / CSI300 SR0.070 in Table1 but0.109 in one prose summary; use table / exact Table1 calendar/cost unavailable; do not rank against current15day cumulative return
+
+[2] Microsoft Qlib official LightGBM Alpha158 benchmark and workflow
+원문: https://github.com/microsoft/qlib/blob/main/examples/benchmarks/README.md
+재현 코드: https://github.com/microsoft/qlib
+핵심: tabular GBDT forecasts, TopkDropout allocation
+대회 직접 비교: 불가. Chinese daily300stock setting and50holdings not current30stock intraday / IC/IR not competition return/Sharpe; annualized not cumulative
+
+[3] LightGBM: A Highly Efficient Gradient Boosting Decision Tree
+원문: https://papers.nips.cc/paper_files/paper/2017/hash/6449f44a102fde848669bdd9eb6b76fa-Abstract.html
+재현 코드: https://github.com/microsoft/LightGBM
+핵심: gradient-based one-side sampling and exclusive feature bundling
+대회 직접 비교: 불가. nonfinancial datasets; training-efficiency paper is not stock alpha evidence
+
+[4] MASTER: Market-Guided Stock Transformer for Stock Price Forecasting
+원문: https://arxiv.org/html/2312.15235v1
+재현 코드: https://github.com/SJTU-DMTai/MASTER
+핵심: market-guided feature gate; alternating intra-stock and inter-stock attention
+대회 직접 비교: 불가. 300/800stock cross-section to30stock intraday transfer unproved / market-index feature availability/labels must be rebuilt point-in-time / gross/net cost and excess return incompatible with current score
+
+[5] HIST: A Graph-based Framework for Stock Trend Forecasting via Mining Concept-Oriented Shared Information
+원문: https://arxiv.org/html/2110.13716
+재현 코드: https://github.com/Wentao-Xu/HIST
+핵심: predefined concepts + hidden concepts + individual residual information
+대회 직접 비교: 불가. not evidence any Graph works on currentUS30stocks / concept revisions and entire-history graphs can leak future relations / paper describes >120% return but exact endpoint not taken from chart
+
+[6] Dynamic Trading with Predictable Returns and Transaction Costs
+원문: https://nbgarleanu.github.io/DynTrad.pdf
+재현 코드: 확인하지 못함
+핵심: partial trading toward a target weighted by signal decay
+대회 직접 비교: 불가. authors explicitly acknowledge in-sample forecasts; no out-of-sample alpha proof / quadratic impact differs from0.1% linear official fee / long-short futures not long-only30%cap equities
+
+[7] Optimal Versus Naive Diversification: How Inefficient is the 1/N Portfolio Strategy?
+원문: https://academic.oup.com/rfs/article-abstract/22/5/1915/1592901?login=true
+재현 코드: 확인하지 못함
+핵심: equal-weight benchmark versus estimation-based portfolio optimization
+대회 직접 비교: 불가. no numeric investment endpoint reconstructed / historical result is not universal superiority of equal weights
+
+[8] Deep Reinforcement Learning for Automated Stock Trading: An Ensemble Strategy
+원문: https://arxiv.org/html/2511.12120v1
+재현 코드: https://github.com/AI4Finance-Foundation/Deep-Reinforcement-Learning-for-Automated-Stock-Trading-Ensemble-Strategy-ICAIF-2020
+핵심: PPO/A2C/DDPG selected by prior quarter Sharpe, turbulence liquidation
+대회 직접 비교: 불가. same flatfee but daily multiyear and rolling model selection differ / PPOhigher return accompanied by larger drawdown; no metric-uniform winner / point-in-time universe/survivorship and rolling cutoff need review
+
+[9] Proximal Policy Optimization Algorithms
+원문: https://arxiv.org/pdf/1707.06347
+재현 코드: https://github.com/openai/baselines
+핵심: clipped surrogate policy-gradient objective, on-policy rollouts
+대회 직접 비교: 불가. robotics/game evidence is not profitable portfolio evidence / on-policy repetitions of finite price history are not new independent market observations
+
+[10] The Probability of Backtest Overfitting
+원문: https://www.davidhbailey.com/dhbpapers/backtest-prob.pdf
+재현 코드: 확인하지 못함
+핵심: combinatorially symmetric cross-validation assesses selection across strategy return streams
+대회 직접 비교: 불가. needs common-schedule full return streams and sufficient blocks / cannot make reused short data unseen; time dependence/label overlap require separate chronology checks
+
+읽는 법
+논문별 공개 숫자는 숫자가 확인된 표·본문에만 연결했다. 정확한 비용/기간/수익률이 불명확하면 null로 남겼다. 연율화 수익률·excess return·IC·IR·일간 Sharpe를 현재 누적수익률·intraday Sharpe로 바꾸지 않는다. DeepAries의 표와 본문 SR 불일치, main 저장소의 가변성, MASTER 공개 core와 비공개 원 실험 코드 차이도 보존했다.
+
+우선 실험 가설과 ablation
+H1. Ridge→얕은 LightGBM: 같은30종목·as-of 가격/거래량/과거 변동성 입력으로1/5session target. 고정 allocator에서 모델만 교체해 예측·거래·net metric 차이를 측정한다. 가격-only/추가volume, raw/rank label, h1/h5를 작은 사전등록 조합으로 비교한다. 전체구간 정규화, test early-stop, 보유종목 미래 구성은 금지한다.
+H2. 보존 예측기 + 비용·위험 제어: base/+Graph/+guard/+Graph+guard를 동일 초기계좌로 비교하고 final action/weight/fee/NAV를 추적한다. partial rebalance/no-trade band/동등비중 축소 및 fixed/adaptive holding을 지정 개발기간에서만 검토한다. 현재 재사용기간 cost stress는 diagnostic이다.
+H3. 조건부 작은 Graph/MASTER: H1보다 추가 기여가 필요하며 past-only graph·shuffledgraph·individual-only·gateoff를 비교한다. 음수IC만 보고 sign inversion을 채택하지 않는다. 모델훈련보다 데이터·cutoff·Graph activation 증명이 먼저다.
+
+공정 검증 계약
+모든 구성요소 학습·정규화·calibration·graph·hyperparameter 선택은 test 이전 cutoff로 격리한다. purge는 전체 fitted component의 실제 target-end 최대값이다. Graph1/5session이면5session이지만 DeepAries20일 component를 재학습하면20일이 필요할 수 있다. 실제 target과 checkpoint를 확인하고 고정한다.
+rolling train/valid→서로 겹치지 않는 test regimes→최종 후보 잠금→한 번의 untouchedtest 순으로 분리한다. randomrow split은 사용하지 않는다.
+cash/equal30/equal31/wholepreserved/runtimebaseline/reference를 같은 execution가격·일정·missingbar 처리·양방향0.001fee·long-only·30%cap·Sharpe sqrt1764 sample std로 비교한다. 대회 평균순위는 경쟁자의 점수 없이는 계산할 수 없다.
+day-block paired bootstrap은 충분한 거래일이 있을 때 보조 사용한다.2일 test의 유의성을 주장하지 않는다. 모든 실패·seed·비용도 registry에 저장하고 마지막 test를 보고 재튜닝하지 않는다.59정책×4summary만으로 PBO를 계산하지 않는다.
+학습·실험 예산 및 수익/위험/비용의 수치 채택 임계값은 아직 미정(null). 임의로 invent하지 않는다.
+
+실제 상호 검토와 수정
+validation_reviewer: final2025Graph로 과거holdout을 만들 수 없고 공통cutoff 재학습/5sessionpurge/같은30종목·fee·cap·Sharpe가 필요하다고 반론. 수용하여 retrospective diagnostic과 generalization을 분리했고 전체20day target 가능성을 재검토 요청했다.
+pipeline_reviewer: 외부데이터 무료·공개·deadline 이전 availability 및 license 증명이 필요하며 TwelveData 적격성이 미해결; 동결조항 미확인은 허용확정이 아니라고 반론. 수용하여 학습 전제에 출처증명을 넣고, 연구용 Codex와 제출 inferenceLLM을 분리했다.
+실제 교환 메시지는 record_event.py를 통해 events.jsonl에 기록했다. agent 토론이 끝없는 구조탐색으로 확장되지 않도록 승인된 가설·실패조건·예산·최종test 잠금을 메인 agent가 관리해야 한다.
+
+규정 출처
+https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/llm_and_external_data.md
+https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/examples/final/disclosures.md
+규정상 LLM은 선택사항. 변경금지 조항은 검사한 자료에서 미확인이며 허용확정을 뜻하지 않는다. 원래 FinRL 논문의 Compustat/WRDS는 paid이므로 그 데이터를 그대로 도입할 수 있다는 근거가 아니다. 원본 후보와 모델 파일은 수정하지 않았다.
+
+추가 합의: validation_reviewer가 전체모델20일 horizon 가능성을 수용했고, 5session purge는 PartialGraph1/5 비교에만 유효하다고 확인했다. 전체 policy 재학습은 실제 모든 target endpoint를 확인해20session 이상일 수 있는 purge를 적용한다.

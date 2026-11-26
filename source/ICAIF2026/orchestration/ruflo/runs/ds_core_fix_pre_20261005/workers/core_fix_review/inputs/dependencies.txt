@@ -1,0 +1,100 @@
+
+SOURCE /Users/soobeenkim/Projects/ICAIF2026/experiments/research_diffolio_stable_v1_20261005/common.py SHA256 bb489b1d9451e3f6b22ba3e5d705dc9c41a245aaa9b419c571dddb78ef816060
+from pathlib import Path
+import datetime,json,hashlib,time,fcntl,os
+H=Path(__file__).resolve().parent;R=H.parents[1]
+def sha(p):
+ h=hashlib.sha256()
+ with Path(p).open('rb') as f:
+  for c in iter(lambda:f.read(8*1024*1024),b''):h.update(c)
+ return h.hexdigest()
+def write(name,x):
+ p=H/name;p.parent.mkdir(parents=True,exist_ok=True);tmp=p.with_suffix(p.suffix+'.tmp');tmp.write_text(json.dumps(x,ensure_ascii=False,indent=2,allow_nan=False,default=str)+'\n');tmp.replace(p)
+def now():return datetime.datetime.now(datetime.timezone.utc)
+class Budget:
+ def __init__(self):self.path=H/'budget_ledger.json';self.contract=json.loads((H/'budget_contract.json').read_text());self.limits=self.contract['limits']
+ def use(self,kind,n=1,identity=None):
+  with (H/'budget.lock').open('a') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX);x=json.loads(self.path.read_text());k={'forwards':'origins'}.get(kind,kind)
+   if now()>=datetime.datetime.fromisoformat(self.contract['deadline_utc']):raise RuntimeError('CALENDAR_DEADLINE')
+   wall=(now()-datetime.datetime.fromisoformat(self.contract['started_utc'])).total_seconds();charged=wall+sum(e.get('seconds',0) for e in x['events'])
+   if charged>=self.limits['active_seconds']:raise RuntimeError('CONSERVATIVE_ACTIVE_TIME_CAP')
+   if x['actual'][k]+n>self.limits[k]:raise RuntimeError('BUDGET_'+k)
+   x['actual'][k]+=n;x['events'].append({'kind':k,'count':n,'identity':identity,'utc':now().isoformat()});x['actual']['active_seconds']=charged;write('budget_ledger.json',x)
+ def duration(self,kind,seconds,identity):
+  with (H/'budget.lock').open('a') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX);x=json.loads(self.path.read_text());x['events'].append({'kind':kind,'seconds':seconds,'identity':identity,'utc':now().isoformat()});write('budget_ledger.json',x)
+class Heavy:
+ def __enter__(self):
+  self.f=(H/'heavy.lock').open('a');fcntl.flock(self.f,fcntl.LOCK_EX|fcntl.LOCK_NB);self.f.write(str(os.getpid())+'\n');self.f.flush();return self
+ def __exit__(self,*a):fcntl.flock(self.f,fcntl.LOCK_UN);self.f.close()
+
+
+SOURCE /Users/soobeenkim/Projects/ICAIF2026/experiments/model_comparison_v1_20261003/ledger.py SHA256 2c7cfcf7273451f78563e4a01a8cd56782183ad0e0d4270e7c8cfb2013ed07e0
+"""Preserved fee-aware ledger functions from hourly_proxy_v1, in isolated path."""
+import math
+import numpy as np
+def nav(cash,q,p):return float(cash+np.dot(q,p))
+def rebalance(cash,q,p,w,fee):
+    assert np.isfinite(p).all() and (p>0).all()
+    assert np.isfinite(w).all() and (w>=0).all() and (w<=.30+1e-14).all() and w.sum()<=1+1e-14
+    before=nav(cash,q,p);values=q*p;lo,hi=0.,before
+    # Solve post-fee NAV N + fee*sum(abs(w*N - old_asset_value)) = pre-fee NAV.
+    for _ in range(65):
+        mid=(lo+hi)/2
+        if mid+fee*np.abs(w*mid-values).sum()>before:hi=mid
+        else:lo=mid
+    post=(lo+hi)/2;newq=w*post/p;delta=newq-q
+    gross=float(np.abs(delta*p).sum());cost=fee*gross
+    newcash=float(cash-np.dot(delta,p)-cost)
+    assert newcash>=-1e-6
+    if abs(newcash)<1e-8:newcash=0.
+    assert math.isclose(nav(newcash,newq,p),before-cost,abs_tol=1e-6,rel_tol=1e-12)
+    assert np.allclose(newq*p/nav(newcash,newq,p),w,atol=1e-12,rtol=1e-12)
+    return newcash,newq,delta,gross,cost
+
+
+
+SOURCE /Users/soobeenkim/Projects/ICAIF2026/experiments/research_diffolio_stable_v1_20261005/budget_contract.json SHA256 6e41b50b257ea66a0707e1ebcbd50b16faad03883a976d1892d06a38870765df
+{
+  "research_id": "research_diffolio_stable_v1_20261005",
+  "started_utc": "2026-10-04T15:22:32.095800+00:00",
+  "instruction_sha256": "fc8834007012a0a48e629d4f801a17ea4f1eec7e5275a74f1ab255e3cbc92489",
+  "limits": {
+    "fits": 12,
+    "accounts": 160,
+    "origins": 20000,
+    "workers": 10,
+    "worker_concurrent": 2,
+    "worker_seconds": 900,
+    "heavy_concurrent": 1,
+    "fit_seconds": 7200,
+    "active_seconds": 129600,
+    "financial_llm": 0
+  },
+  "deadline_utc": "2026-10-07T09:00:00+00:00",
+  "seeds": [
+    20261004,
+    20261005
+  ],
+  "mandatory_reserved": {
+    "development_fits": 4,
+    "final_fits": 4,
+    "final_accounts": 35,
+    "verification_seconds": 7200
+  },
+  "prior_contract_budget_independent": true,
+  "forbidden": [
+    "financial_llm",
+    "paid_service",
+    "new_remote_gpu",
+    "submission",
+    "registration",
+    "email"
+  ],
+  "optional_changes_per_model": 1,
+  "ensemble_weights": [
+    0.5,
+    0.5
+  ]
+}

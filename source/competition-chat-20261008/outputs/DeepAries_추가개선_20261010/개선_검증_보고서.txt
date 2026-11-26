@@ -1,0 +1,107 @@
+DeepAries 개선 및 본대회 준비 검증 기록
+
+선택 후보: unitprior_b25_rolling_cov25_w126_budget95
+비교를 완료한 비기준 정책 설정: 187개. 정책 비교 횟수와 학습 횟수는 다릅니다. 실패 로그도 삭제하지 않았습니다.
+
+1. 모델·전략·배분 수정
+기존 모델 파일은 보존하고 동일한 신경망 체크포인트에 인과적인 최근 통계 추정과 배분 변경을 붙였습니다.
+iTransformer 입력20일×6특징, d_model64·4heads, 자산별128표현 및 종목 간 attention, 1·5·20일 예측과 conditional PPO 머리 구조는 유지합니다. 새 신경망/비선형/랭킹/PPO 추가학습 후보들은 별도로 평가했으며 이 선택 후보에는 새 학습 가중치를 쓰지 않습니다.
+최근60개 완료된20거래일 log-close 수익률의 평균을 기존 단순수익률 prior와 log 공간에서25% 혼합하고 expm1으로 되돌립니다. 5·20·60일 모멘텀 부호가 동일하고0이 아닌 종목에만 적용합니다. NNN은 음의 추세 분류이며 매수 권고가 아닙니다.
+공분산은 기존 1일 단위 공분산75% + 직전126완료거래일의 LedoitWolf 공분산25%입니다. 일봉의 날짜는 의사결정 거래일보다 엄격하게 이전이어야 합니다.
+주식 총 비중 상한95%, 종목당30%, 위험강도0.5, 매수·매도 비용0.1%로 설정했습니다. 순계좌가치 및 실제 매수·매도 금액으로 비용을 검산하고 예상 순효용이 양수일 때 TRADE, 아니면 HOLD입니다. 하루 한 번 또는 최소 거래금액으로 제한하지 않습니다.
+실제 실행은 매 라운드 새 계좌와 입력을 사용합니다. 실행모드 round_cost에서는1일 예측 머리를 사용하고, 원 논문의 이산 보유기간 머리가 거래 횟수를 직접 선택한다고 주장하지 않습니다.
+최적화의 기존 신경망 수익률 잔차(log)와 단순수익률 prior의 근사적 결합은 보존합니다. 정확한 lognormal 재현 또는 논문 원형 재현으로 표현하지 않습니다.
+
+2. 같은 가격·비용의 결과
+반드시 동일 기간과 공통 가격 패널의 각 비교를 읽어야 합니다. 실제 Validation 계좌 기록과 후보 재연산은 구분합니다.
+complete_11_sessions
+  cash: 수익률 0.000000%, Sharpe 0.000000, MDD 0.000000%, 회전율 0.000000%, 지표 상대순위 평균 3.000, 평균 주식 노출 0.000%
+  equal31_buy_hold: 수익률 -1.113949%, Sharpe -3.338661, MDD 2.339389%, 회전율 1.255593%, 지표 상대순위 평균 6.000, 평균 주식 노출 96.748%
+  diffolio_LW_RISK25: 수익률 0.007557%, Sharpe 0.561517, MDD 0.046880%, 회전율 0.177430%, 지표 상대순위 평균 3.000, 평균 주식 노출 1.140%
+  training_prior_risk_1_budget95: 수익률 2.409531%, Sharpe 4.212634, MDD 1.418857%, 회전율 1.248656%, 지표 상대순위 평균 4.000, 평균 주식 노출 95.077%
+  original_submission: 수익률 2.706424%, Sharpe 5.036890, MDD 1.305448%, 회전율 1.181860%, 지표 상대순위 평균 2.750, 평균 주식 노출 81.975%
+  unitprior_b25_rolling_cov25_w126_budget95: 수익률 2.956453%, Sharpe 5.619577, MDD 1.291008%, 회전율 1.247611%, 지표 상대순위 평균 2.250, 평균 주식 노출 87.068%
+
+15_sessions_one_round_cancelled
+  cash: 수익률 0.000000%, Sharpe 0.000000, MDD 0.000000%, 회전율 0.000000%, 지표 상대순위 평균 3.000, 평균 주식 노출 0.000%
+  equal31_buy_hold: 수익률 -0.749282%, Sharpe -1.489784, MDD 2.454732%, 회전율 0.929621%, 지표 상대순위 평균 6.000, 평균 주식 노출 96.765%
+  diffolio_LW_RISK25: 수익률 0.007557%, Sharpe 0.483974, MDD 0.046880%, 회전율 0.131366%, 지표 상대순위 평균 3.000, 평균 주식 노출 0.844%
+  training_prior_risk_1_budget95: 수익률 3.911074%, Sharpe 5.169790, MDD 1.417426%, 회전율 0.920175%, 지표 상대순위 평균 3.750, 평균 주식 노출 95.088%
+  original_submission: 수익률 4.908438%, Sharpe 6.513768, MDD 1.324418%, 회전율 0.874087%, 지표 상대순위 평균 2.500, 평균 주식 노출 80.102%
+  unitprior_b25_rolling_cov25_w126_budget95: 수익률 4.938398%, Sharpe 6.552937, MDD 1.324418%, 회전율 0.928613%, 지표 상대순위 평균 2.750, 평균 주식 노출 80.369%
+
+actual_validation_dates_replay
+  cash: 수익률 0.000000%, Sharpe 0.000000, MDD 0.000000%, 회전율 0.000000%, 지표 상대순위 평균 2.000, 평균 주식 노출 0.000%
+  equal31_buy_hold: 수익률 0.522714%, Sharpe 8.108729, MDD 0.452404%, 회전율 6.905759%, 지표 상대순위 평균 2.500, 평균 주식 노출 96.779%
+  diffolio_LW_RISK25: 수익률 0.000000%, Sharpe 0.000000, MDD 0.000000%, 회전율 0.000000%, 지표 상대순위 평균 2.000, 평균 주식 노출 0.000%
+  training_prior_risk_1_budget95: 수익률 -0.516994%, Sharpe -4.301967, MDD 1.237856%, 회전율 6.978205%, 지표 상대순위 평균 5.000, 평균 주식 노출 95.016%
+  original_submission: 수익률 -0.706466%, Sharpe -6.096512, MDD 1.455425%, 회전율 6.493134%, 지표 상대순위 평균 5.000, 평균 주식 노출 74.951%
+  unitprior_b25_rolling_cov25_w126_budget95: 수익률 -0.445966%, Sharpe -3.630228, MDD 1.476201%, 회전율 6.858041%, 지표 상대순위 평균 4.500, 평균 주식 노출 85.801%
+
+세 기간의 지표 상대순위 평균을 다시 평균한 참고 점수(실제 공식 대회 순위가 아닙니다):
+  cash: 2.666667
+  equal31_buy_hold: 4.833333
+  diffolio_LW_RISK25: 2.666667
+  training_prior_risk_1_budget95: 4.250000
+  original_submission: 3.416667
+  unitprior_b25_rolling_cov25_w126_budget95: 3.166667
+수익률은 기존 DeepAries보다 세 기간 모두 개선됐고, 세 기간 평균 모의 순위 점수도 개선됐습니다. 현금 및 Diffolio를 포함한 모든 기준을 모든 기간에 이겼다는 결과는 아닙니다.
+15일 모드의 MDD는 두 후보 간 약1e-14 차이이므로 정확한 float 순위와1e-10 반올림 민감도 순위를 모두 보존했습니다. 반올림 기준으로 전체 평균 점수는 기존3.458333→후보3.125000입니다. 공식 구현이 반올림한다고 주장하지 않습니다.
+
+3. LLM
+Camelhub Gemini2.5Flash의 실제 API를 사용했습니다. v2·v3의 익명 숫자 분류34회와 최종 연결 시험1회 결과를 보존했습니다.
+v3의510종목 분류에서 regime은 모두 규칙과 일치했지만 confidence는10종목이 프롬프트 규칙과 달랐습니다. 최종 운영 검사는 confidence·근거·입력해시·프롬프트해시·시간을 모두 검증하고 어긋나면 동일한 결정 규칙으로 fallback합니다.
+연결 시험1회는 실제 응답·의미 검사·동일 배분 검사를 통과했습니다. 실험용 LLМ 연결 버전과 결정 규칙 대조군의 배분과 성과는 같습니다. 이번 수익률 개선의 독립적인 원인을 LLM이라고 설명하지 않습니다.
+종목명·날짜·계좌·보유량·팀 정보·미래 결과를 프롬프트에 보내지 않습니다. 사용자 승인 범위는 연결시험1회 + 본대회15거래일 하루1회, 최대16회입니다. 연결시험1회 소비 후 최대15회가 남습니다. 외부 호출 전에 날짜별 호출을 기록해 응답 불확실성이나 재시작으로 재호출하지 않습니다.
+네트워크 오류·미완료 응답·잘못된 분류에서는 검증된 같은 규칙으로 진행합니다. LLM의 confidence는 규칙 일관성으로만 쓰며 이익 확률이 아닙니다.
+
+4. 평가·학습 한계
+2021~2025 학습자료 및2024 선택·2025 회고 감사와2026 데이터 평가를 구분했습니다. 모델 기울기 학습에2026 미래 label을 넣지 않았습니다. 최근 prior·공분산의 자동 갱신은 각 시점에 이미 완료된 과거 가격을 사용합니다.
+이번2026 기간은 이미 반복해서 본 개발 자료이며, 많은 후보의 선택에 사용됐습니다. 새로운 미관측 검증으로 부르지 않고 미래 성능을 보장하지 않습니다.
+11일:9/23~10/7,77개 완전 가격 라운드. 15일:9/17~10/7,GS9/22 13:30 체결가 누락 라운드1개를 모든 정책에 공통 취소한104라운드. 결측 없는105라운드 평가라고 하지 않습니다.
+실제 Validation2일 재연산:공식14체결 가격 및 최종 종가.10/8r2 입력이 없어 모든 정책에HOLD.10/8 중간 종가는Twelve Data라 MDD의 주최 피드 일치는 별도 미확인입니다.
+2021~2025 시간봉 학습은 대회 매시30분 체결과 정확히 같은 가격 그리드가 아니므로 과거 PPO 학습을 정확한 대회 체결 재현으로 표현하지 않습니다.
+Diffolio의2026 거시·팩터는 신규 확보한 상태가 아니며2025 마지막 값 및 가용시각 가정을 사용한 비교입니다. 그 제약을 숨기고 완전한 원 논문 입력 재현이라고 하지 않습니다.
+Twelve Data 가격의 당시 배포 시각·공식 경매 종가·주최 피드 일치는 별도 미확인입니다. 평가 가격을 Agent 입력으로 보내지 않습니다.
+
+5. 저장 위치와 운영 상태
+개선 코드·실험 전체: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010
+실행용 모델 파일: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/agent/model.pt
+설정: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/agent/model_config.json
+판단 및 배분 코드: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/agent/policy.py
+기존 신경망 코드: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/agent/neural_policy.py
+입력 정렬: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/agent/context.py
+LLM 프롬프트·검사: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/agent/llm_signal.py
+본대회 자동운영: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/official_runner.py
+터미널과 분리한 실행 제어: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/official_background.py
+결과·실패 보존: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/experiments
+비교표: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/selected_candidate_comparison.json
+전체 실험 기록: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/all_trial_registry.json
+새 의미·회계·재현 검사: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/improvement_tests.json
+기존105라운드·재시작·실패 검사: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/stage6_offline_tests.json
+LLM 승인 및 전송내용: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/LLM_본대회_전송명세.json
+최종LLM연결검사: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/LLM_final_connection_check.json
+기존 제출 버전: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_지속개선
+이전 준비 버전: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_본대회준비_20261010
+설정 키는 기존 private/runtime_secrets.json의 로컬 참조이며 보고서나 프롬프트에 값을 포함하지 않습니다.
+공식 계좌는 초기 현금1000000·주식0으로 연결 확인했습니다. 실제 official 업로드0회, 본대회 운영 프로세스는 시작하지 않았습니다.
+dry-run 입력·상태와 실제 운영 입력·상태는 분리합니다. 첫 dry-run 비중은 사전 준비 검사이며10/12 최종 제출 비중으로 재사용하지 않습니다. 실제 운영 시작 시 새 계좌·가격으로 다시 결정합니다.
+본대회 첫 마감:2026-10-12 22:10KST(그 시각 미만 접수), 첫 체결22:30. 권장 프로세스 시작21:30, 첫 수집21:40.15거래일105라운드. 마지막 종가2026-10-31 05:00KST.
+이 프로그램은 로컬 실행이므로 Mac은 켜져 있어야 하고 인터넷과 잠자기 방지가 필요합니다. background 실행 후 터미널을 닫을 수 있습니다. Mac 덮개를 닫아 발생하는 잠자기까지 caffeinate가 항상 막는다고 주장하지 않습니다.
+
+6. 사용 명령(현재는 실행하지 않았습니다)
+PYTHON=/Users/soobeenkim/Projects/ICAIF2026/.venv-generative-v4/bin/python
+본대회 실제 실행: 위 Python 경로로 '/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/official_background.py' start --upload
+상태 확인: 위 Python 경로로 '/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/official_background.py' status
+중단: 위 Python 경로로 '/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime/official_background.py' stop
+같은 계좌를 운영하는 다른 버전의 프로세스를 함께 시작하지 마세요. 파일만 홈페이지에 올리고 끝나는 운영 방식이 아닙니다.
+최종판의 실제 서버 dry-run 및 오프라인 검사 완료 상태는 final_verification.json에서 확인합니다.
+
+7. 순위 대안 및 선택 감사
+순위만을 우선한 대안 unitprior_b25_rolling_cov25_w126_risk4도 남겼습니다. 같은6개 비교군의 네 지표 평균 순위를 세 평가 설정에서 다시 평균하면 후보2.75, 현금·Diffolio2.833333, 기존DeepAries3.5입니다.1e-10반올림 동점 처리에서도 같습니다.
+하지만 이 대안의 주식 평균 노출은 약40~48%이고,11일·15일 수익률은1.317488%·1.896945%로 기존보다 낮습니다.2일 재연산은+0.200059%입니다. 수익률 개선과 위험축소 효과를 구분하며 현재 운영본에 이 대안을 적용하지 않았습니다.
+수익률 개선용 운영 후보는 기존 대비 세 평가 설정 모두 수익률이 더 높으며 평균 주식 노출도 더 높습니다. 기존 원형 및 다른 비교 전략을 매 기간 모든 지표에서 이겼다고 말하지 않습니다.
+11일 평가는15일 평가의 부분집합입니다. 세 설정 점수의 평균은 민감도 비교에 불과하며 독립적인 세검증 또는 공식 대회 점수로 보지 않습니다. 실제 본대회에는 한 공식 기간과 전체 참가팀의 상대 순위가 적용됩니다.
+matched 대안들의 원래float 차이만으로 유리한 순위를 선택하지 않았습니다.1e-10민감도에서 현금·Diffolio와 동점인 후보를 전체 기준보다 우수하다고 표현하지 않았습니다.
+추가4개 구성비 비교도 같은 가격·비용·평가기간을 사용했고 LLM추가호출·업로드는0회입니다. 계획은ranking_extension_plan.json에 있으며 비교는총187개 비기준 정책 설정으로 보존했습니다.
+새 미관측 미래 test는 아직 없습니다. 이를 확보하지 않고 과거자료에 대한 무제한 조정으로 실전 우위를 확정할 수는 없습니다.

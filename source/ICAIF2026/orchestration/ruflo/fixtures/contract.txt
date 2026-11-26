@@ -1,0 +1,2 @@
+Adapter verification fixture; no market data, forecasting, training, or backtest.
+Implement proposal/weights.py with validate_weights(values): accept exactly 31 finite nonnegative real numbers summing to 1 with absolute tolerance 1e-8; reject bool, non-numeric items, NaN, infinity, negative weights, wrong lengths, and wrong sums. Return True on valid input, False otherwise. Standard library only. Include concise test cases as a proposal text file, but do not run experiments. This fixture is unrelated to official competition constraints or live investment decisions.

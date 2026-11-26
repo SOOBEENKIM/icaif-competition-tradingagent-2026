@@ -1,0 +1,21 @@
+공식 원본 pilot 실행 계약 검토 — 2026-10-11
+
+판정: CONTRACT_REVIEW_PASS_FOR_LOCAL_DIAGNOSTIC_ONLY.
+이 검토는 코드·계약·독립 회계 검사에 대한 판정입니다. GPU 학습은 root가 실행하며, 이 agent는 학습·유료 API·주문·제출·후보 승격을 하지 않았습니다. 검토한 코드와 입력의 해시는 pilot-rule-review.json에 있습니다.
+
+30종목 장기전용, 비중 상한30%, 총합1 이하, 잔여현금 조건을 확인했습니다. GPU float32의 .30이 저장할 때 .3000000119가 되는 오류를 지적했고, model agent가 평가·저장 모두에 float64 재제한을 적용했습니다. 수정된 함수의 경계 검사도 통과했습니다.
+
+독립 엔진은 수수료 차감 후 NAV를 계산하고 실제 매수·매도 금액의 합에 .001을 부과합니다. 초기배분도 포함합니다. 상수가격에서 초기30% 매수 후 전액 현금 청산하는 독립 공식과 비교해 매수·매도 수수료가 각각299.91002699190244로 같았고, 최종 NAV 오차는1.16e-10달러였습니다. 이는 회계 검증이며 전략 성능이 아닙니다. 학습용 비용은 이전 수수료가 보유량·현금에 미치는 효과를 생략한 근사이므로, 보고 성능은 별도 정확 회계 엔진으로 계산합니다.
+
+공식 원본만 사용하고 원본 SHA를 실제 파일과 대조합니다. 기존 혼합 캐시·후보 체크포인트를 불러오지 않으며 새 모델은 별도 outputs/runid에 저장합니다. 기존 후보 자동 승격·제출 변경 코드가 없습니다. Root는 원본5개 표본 해시 보존을 확인했다고 회신했으며 실행 후에도 검증해야 합니다.
+
+피처는 이전 native session까지, 라벨은 다음 ORIGINAL native session의09:30 가격입니다. 훈련2021–23, 검증2024, 진단2025에서 라벨 종료시각이 분할 경계를 넘지 않도록 제외하고 scaler와 target scale은 훈련으로만 맞춥니다. Epoch·설정 선택은 검증 구간만 사용하고3seed를 모두 보고합니다. 최종 입력708/251/249개와 공통 엔진 QA를 확인했습니다.
+
+일별 Sharpe sqrt252, 원본 hourly 마지막 close를 쓰는 MDD, 하루 한 번의 계좌는 진단입니다. 공식7round sqrt1764·minute open·공식 daily close·순위를 재현하지 않습니다. 기존6.020%와 직접 비교할 수 없습니다. 2025는 이미 검토된 기간이며 미관측 최종 검증으로 표현할 수 없습니다. 시간대·bar·adjustment 해석과 라벨 완전성 필터의 한계도 표시합니다.
+
+실제 교차 검토에서 float32 상한·manifest 해시 검증·모델과 엔진 API 불일치를 지적했고 두 agent가 수용해 수정했습니다. 독립 검증 agent의 최종9개 control QA도 PASS였으며 지표 재계산 오차는5.55e-17 이내였습니다. 실제 대화 요약은 events에 저장했습니다.
+
+실행 전 최신 runner 해시를 동결하고 preregister와 맞춰야 합니다. 이 검토 직전 runner가 root의 이전 snapshot과 달라졌음을 알렸습니다. Root가 실제 CPU/MPS model smoke, GPU 실행, 입력·원본 보존을 확인합니다. 600초 제한은 작업 사이 확인이므로 긴 fit/kernel 내부의 강제 중단을 보장하지 않습니다. 실제 elapsed와 partial 상태를 기록해야 합니다.
+
+공식 거래규정: https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/rules.md
+공식 평가정의: https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/evaluation.md

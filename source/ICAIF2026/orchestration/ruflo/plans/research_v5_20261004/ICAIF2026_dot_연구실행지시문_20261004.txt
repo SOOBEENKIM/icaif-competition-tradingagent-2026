@@ -1,0 +1,148 @@
+ICAIF 2026: 다양한 모델·거래 에이전트·LLM을 연결하는 후속 연구 실행 지시문
+작성일: 2026-10-04, 한국시간. 프로젝트: /Users/soobeenkim/Projects/ICAIF2026
+
+이 파일을 사용자가 dot에 직접 전달하면 아래 범위의 구현·실행·검증을 지시한 것으로 해석한다. 현재 작성 대화에서는 새 성과 실험을 실행하지 않았다.
+
+1. 목적과 기존 작업 보존
+목표는 모델 비교 횟수를 늘리는 것이 아니라, 비용을 포함한 투자 성과와 자동 운영을 검증한 후보를 만드는 것이다. 모델, 거래 에이전트, 거래용 LLM을 모두 구현하고 각각의 기여를 측정한다. 수익 개선은 보장할 수 없으므로 실패를 숨기거나 성과가 나올 때까지 같은 평가 구간에 맞추지 않는다.
+원본 데이터, 기존 모델·결과·지시문·원장·v4 research_state.json을 보존한다. 실행 중인 기존 작업이 있다면 완료를 기다린다. 현재 v4는 cycle 76에서 후보 승격 없이 중단된 상태다. 이는 새로 근거를 확보한 가설까지 금지하는 것이 아니다.
+신규 작업은 experiments/research_v5_20261004/에 추가한다. 기존 Guard/예산·시점 검사 기능을 재사용하고 상태 소유자는 dot 한 명으로 유지한다. 기존 사이클 번호와 새 단계 실행 수를 섞지 않는다. 보호 파일 manifest와 시작 상태 해시를 기록한다.
+
+2. 승인과 계속 실행의 범위
+아래 범위의 일반 코드 작성, 격리 환경 구성, 무료 공개 모델 다운로드, 로컬 실험, 오류 수정, 사전등록, 독립 검토, 후속 가설 전환은 단계마다 사용자에게 재승인을 요청하지 말고 진행한다. 한 사이클의 상한은 그 사이클을 끝내는 조건이며 연구 전체를 매번 끝내는 조건이 아니다.
+다음 사이클을 실행하기 전에 dot이 근거·변경점·평가 구간·한도·성공/실패 기준을 등록하고 reviewer의 검토를 받는다. 부적합 판정은 수정 또는 다음 후보 전환으로 처리한다. 이미 실패한 가설과 동일한 실행을 이름만 바꿔 반복하지 않는다.
+대회 등록, 실제 제출, 이메일 전송, 유료 API/유료 GPU 이용, 개인정보·토큰 외부 전송은 이 지시의 실행 범위에서 제외한다. 거래용 LLM은 승인된 지원 크레딧 또는 별도 명시된 무료 이용 한도 안에서만 호출한다. 그러한 경로가 아직 없으면 LLM 인터페이스·fixture·shadow 준비를 완료하고 숫자 모델 연구를 계속한다. 실제 LLM 효과 검증은 미완료로 표시한다.
+OS/앱의 자동 승인 제한을 우회하거나 권한을 얻었다고 허위 보고하지 않는다. 필요한 권한/계정이 없으면 의존하는 작업만 멈추고 나머지를 진행한다. 한국어로 보고한다.
+
+3. 먼저 확인할 현재 근거
+읽을 파일:
+- docs/ICAIF2026_followup_review74_76_20261003.md
+- docs/ICAIF2026_research_evidence_review_20261003.md
+- docs/ICAIF2026_readiness_final_recheck_20261003.md
+- experiments/continuous_research_v4_20261003/research_state.json
+- experiments/continuous_research_v4_20261003/clock_contract.py
+- experiments/continuous_research_v2_20261003/daily_horizon.py (실제 위치는 rg로 확인)
+- experiments/model_comparison_v1_20261003/adapters.py
+- orchestration/ruflo/DOT_HANDOFF.txt 및 통합검토.txt
+- orchestration/ruflo/runs/research_direction_audit_20261004/workers/*/response.json
+
+MG/MS는 개발 결과가 다른 구간에서 재현되지 않았다. D4의 손실 감소는 투자 성과 개선을 입증하지 못했다. Sundial은 flow matching이며 diffusion이라고 부르지 않는다. 현재 D계열 DDPM 실험, 내려받은 Diffusion-TS 소스, 원 논문의 정확한 재현 여부를 구분해 구현 계보를 남긴다.
+2024/2025 여러 구간은 이미 반복 확인했다. 어떤 구간이 한 번도 평가되지 않았다는 주장은 입력·학습·예측·보고서 원장을 대조한 뒤에만 한다. 기존 2025 결과를 새 blind holdout이라고 부르지 않는다.
+실험 계좌 수와 독립 표본 수는 다르다. 같은 날짜의 30종목이나 여러 파생 전략은 독립 검증 30회가 아니다. 이번 Ruflo 두 리뷰어는 제공받은 코드·보고서를 읽은 것이며 전체 원장/원본을 재계산해 인증한 것은 아니다.
+
+4. 공통 데이터·모델 출력 계약부터 고정
+원본 hourly parquet는 실제 2021-01-04~2025-12-31 자료다. 가격 조정, 원시 bar 시각의 시간대·시작/종료 의미·실제 공개 시각은 아직 확인되지 않았다. 기존의 ET bar 시작+60분, hourly open 대체 체결은 개발용 가정으로 명시한다. 공식 체결가와 동일하다고 쓰지 않는다.
+통합 입력은 (as_of, 완료 bar, available_at, 종목 순서 30개, 계좌 수량·현금·계좌 수신 시각, calendar, input_sha256)이다. 모든 모델·정규화·위험 특징·LLM 입력은 제출 cutoff까지 실제로 알려진 정보로만 만든다. 누락·중복·조기 폐장·DST를 검사한다. 미래 가격으로 forward/backfill하지 않는다.
+1차 context는 완료된 시간봉 140개다. 보통 약 20거래일이며 조기 폐장·누락이 있으면 정확히 20일이라고 단정하지 않는다. 모델별로 필요한 패딩은 마스크 처리하며 padding을 실제 거래 시간으로 해석하지 않는다. 5년은 학습/평가 자료의 전체 길이이지 매번 5년 전체를 입력하는 조건이 아니다.
+1차 의사결정은 일별 R1이다. 목표 보유 구간은 당일 09:30 실행부터 다음 실제 거래일 09:30 직전까지이며 최종일은 장 마감까지다. 과거 시간봉에서 구현 가능한 정확한 대체 가격과 label endpoint를 명시한다. 장내 모델을 일별 보유 성과에 섞지 않는다.
+출력 계약은 종목별 center_return 또는 calibrated_expected_return, 반환 통계의 의미, horizon, uncertainty/quality flag, model/config/input hash, 학습 cutoff다. 가격 중위수의 비율을 기대수익률이라고 쓰지 않는다. 두 주변 가격 quantile의 비율을 보정된 수익률 quantile이라고 쓰지 않는다. 공동 수익률 샘플이 있을 때만 표본 평균·공분산·하방 위험을 그 의미로 계산한다.
+cache key는 모델/checkpoint revision, 입력 hash, cutoff, horizon, transform, 설정, seed다. 동일 예측을 포트폴리오·앙상블·LLM 제거 비교에서 재사용한다. 완료된 예측·계좌를 artifact 해시가 맞는데 다시 실행하지 않는다.
+
+5. 평가 구간을 재등록하고 실패 원인을 먼저 분리
+학습이 필요한 신규 모델의 기본 분할: 2021~2022-09 학습, 2022 Q4 내부 검증, 2023 H1 보정, 2023 H2 예측 진단. 각 label이 해당 구간 안에서 완전히 끝나도록 경계에서 purge한다. scaler·correlation prior·checkpoint 선택은 해당 학습/내부 검증만 사용한다. 하루 purge를 종목별 한 행 삭제와 혼동하지 않는다.
+사전학습 모델의 zero-shot 비교에도 동일 cutoff/horizon을 적용한다. 사전학습 자료 중복이 미확인인 경우 결과는 오염 가능성이 있는 개발 근거라고 표시한다. 이미 본 기간을 재평가하는 것과 학습 입력이 잘못 섞인 것은 구분한다.
+초기 예측 진단은 2023 H2의 모든 유효 R1을 고정한다. 먼저 이 진단을 통과한 후보만 2024의 모든 유효 R1을 날짜 누락 없이 예측해 계절별 선택력을 확인한다. risk-only 후보는 α 진단 대신 사전등록한 위험 진단으로 판단한다. 이미 본 구간이라는 표시를 유지한다. 초기 성과 비교는 기존 2024 Jan/Apr/Jul/Oct의 정확히 고정된 15거래일 창을 재사용한다. 여기서 통과한 설정만 나머지 2024 구간 및 2025의 사전 고정 구간에서 동결 확인한다. 확인 결과를 보고 동일 후보를 재튜닝하지 않는다.
+raw rank IC, 상위 종목-30종목 평균 수익, 예측/수익 편향, 비용 전/후 차이, 투자 노출, turnover를 먼저 분리한다. 위험 예측 후보는 방향 예측력이 아니라 확률/공분산 품질과 위험 감소 기여를 별도로 평가한다.
+포트폴리오 대조군: 현금, 30종목 동일비중 매수·보유, 30종목 단순 변동성 기반 분산, 후보와 동일한 사전 시점 주식 총노출을 가지되 종목 선택만 제거한 대조군. 노출 대조군도 실제 별도 계좌·비용·회전율을 계산한다. 최초 25% 매수 후 수량 유지 전략을 계속 25% 노출 전략이라고 부르지 않는다.
+공식 네 지표는 누적수익률·Sharpe·MDD·turnover다. 동일 고정 비교군 내부의 네 순위 평균은 연구용이다. 참가 팀 전체와 비교하지 않은 숫자를 공식 순위로 부르지 않는다. 날짜 block bootstrap으로 불확실성을 표시하고 네 창의 수익률 평균을 연속 누적수익률이라고 쓰지 않는다.
+
+6. 후보를 넓히되 초기에는 계열별 한 설정만 시험
+최초 후보 목록은 아래 네 가지다. 설치/호환성 사전검사에서 탈락하면 그 사유를 남기고 예비 후보로 전환한다. 설치를 성공시키는 데 무제한 시간을 쓰지 않는다.
+
+A. Chronos-2-small의 동일 시점 종목 공동 예측
+기존 checkpoint autogluon/chronos-2-small, context140, open/close 채널, 기존 일별 horizon을 유지한다. 현재 코드의 cross_learning=False와 동일 cutoff의 30종목을 공동 예측하는 구조를 한 요소 차이로 비교한다. 공식 API는 cross_learning=True일 때 같은 batch 입력끼리 정보를 공유하므로 서로 다른 forecast origin을 한 batch에 섞지 않는다. 한 cutoff씩 처리하고 입력 종목/채널 정렬을 증명한다. batch 최대100을 기본으로 하되 실제 입력 채널 수와 group 구성을 기록한다. API/설치 버전의 group 의미를 확인한다. C0 기존 결과가 hash/목표까지 일치할 때만 재사용한다.
+양의 종목 선택력이나 위험 예측 개선이 없으면 context·문턱을 계속 바꾸는 연구를 종료하고 다른 후보로 전환한다. 추가 sector/market 과거 covariate는 이 비교를 통과한 뒤의 별도 한 요소 ablation이다.
+
+B. Moirai-2.0-R-small
+Salesforce 공식 2025 공개 checkpoint로 zero-shot probabilistic forecasting을 시험한다. 공식 패키지의 실제 import/지원 shape를 확인하고 README 예제를 그대로 실행하면 된다고 가정하지 않는다. 동일 140개 정보·horizon을 사용하며 지원하지 않는 형식은 adapter에서 명시적으로 변환한다. 반환 분포의 단위를 확인한다. 첫 단계 fine-tuning은 하지 않는다.
+
+C. TimesFM 계열
+2026 공개 TimesFM 3.0은 최신 다변량/covariate 구조와 Apple Silicon MLX 경로가 있어 우선 호환성 검토한다. 다만 checkpoint의 별도 non-commercial/non-production 조건이 이 연구·대회 사용을 허용하는지 원문을 검토한다. 공개돼 있다는 이유만으로 대회 사용 가능하다고 확정하지 않는다.
+사용 범위나 호환성이 불명확하면 Apache-2.0인 TimesFM 2.5 200M 공개 모델을 사용한다. 두 버전을 한 번에 대규모 탐색하지 않는다. 둘은 한 family의 대체 후보다. 최초에는 zero-shot이며 LoRA는 초기 비교를 통과하고 잔여 예산이 있을 때만 별도 가설로 검토한다.
+
+D. Diffolio 논문에서 차용한 소형 조건부 공동 수익률 diffusion
+Diffolio(2025 초고, 2026 게재)는 일별 산업 포트폴리오 수익률 분포와 자산/시장 계층 attention을 다룬다. 이번 30종목·시간봉·long-only·수수료 조건에서 우위가 입증된 논문은 아니다.
+저자 공개 코드/라이선스·재현 가능성을 먼저 확인한다. 없다면 정확 재현이라고 쓰지 않고 'Diffolio 아이디어를 차용한 price-only 축소 모델'로 표시한다. 기존 D4의 가격 gap/body 시퀀스를 더 오래 학습하는 것과 구분한다.
+새 가설은 이미 보유한 OHLCV에서 만든 자산별 return/momentum/volatility/volume 특징과 30종목/섹터의 과거 집계만 조건으로, 다음 보유 구간의 30차원 공동 수익률을 생성하는 것이다. 미래 공분산이나 사후 거시·재무 정보를 넣지 않는다. correlation prior는 학습 구간에서만 만든다.
+축소 prototype 제안: hidden64, heads4, blocks2, dropout0.1, AdamW lr1e-4, batch32, diffusion100 steps, DDIM20 steps, forecast samples64, seed20261004. 정규화는 train-only robust scale. loss 구성·계수는 논문의 실제 수식 검토와 reviewer 확인 뒤 실행 전 고정한다. 최대3000 optimizer updates 또는60분 중 먼저 도달하면 종료한다. 데이터 수가 충분한지와 내부 검증 overfit을 먼저 진단한다. 이 숫자는 연구 설계값이며 논문의 기본값이라고 쓰지 않는다.
+샘플의 평균만 개선하려고 seed/채택 checkpoint를 평가 수익률로 고르지 않는다. loss 감소만으로 추가 학습을 연속 승인하지 않는다. 가격 예측 실패에도 uncertainty가 유용한지는 shrinkage/EWMA 대조군과 별도 비교할 수 있다.
+
+예비 후보: FinCast(CIKM2025 금융 시계열 foundation model)는 공개 weight·재현 코드·라이선스·메모리 요구를 먼저 확인한다. 통과하면 탈락 family 자리를 대체한다. iTransformer 등 감독학습 소형 모델은 최근 금융 벤치마크의 근거를 확인한 다음 예비로 검토한다. iTransformer 자체를 2026 신모델이라고 쓰지 않는다. 처음부터 모든 후보를 학습하거나 모델 10개를 한꺼번에 앙상블하지 않는다.
+
+각 family 사전검사: 자료/설치/장치 확인20분, 지정 cutoff3개 추론, output shape/유한값/가격 역변환/horizon/미래변조 검사. 신규 학습 모델은 임의 초기 가중치의 shape/causality 확인 뒤 등록된 fit을 수행하고 학습된 checkpoint의 예측 진단으로 넘어간다. CPU 또는 MPS/MLX 실제 장치를 로그에 기록한다. 정식30종목 cutoff 처리 p95 120초를 운영 목표로 측정한다. 기준 미달은 batch·장치의 정상 설정 한 번만 수정하고 30분 안에 해결되지 않으면 보류한다. 원점3개의 성과로 모델을 우승 후보라고 선정하지 않는다.
+
+7. 포트폴리오 에이전트 구현은 모델과 분리
+흐름: 데이터/as-of 검사 → 모델 adapter → 예측 캐시 → 위험 특징 → 선택적 거래용 LLM → 포트폴리오 정책 → 공식 규정 검사 → decision.json 생성 → 로컬 dry-run/결과 기록.
+현재 계좌는 과거 비중이 아니라 수량·현금으로 관리하고 현재 사용 가능한 가격으로 비중을 재계산한다. 실제 미래 실행 가격을 의사결정 입력으로 넣지 않는다. 비용 회계는 별도 검증 가능한 함수로 유지한다.
+첫 모델 비교에서는 기존 allocator를 고정한다. 살아남은 후보에 한해 저회전율 정책을 별도 비교한다. 기본 분산 core와 예측의 상대 순위 tilt, 과거 변동성 위험 예산을 사용하며 변경률·현금 비율·비용 계수는 평가 전에 고정한다. 수익률 평균으로 보정되지 않은 center score를 mean-variance의 기대수익률로 사용하지 않는다.
+1차 정책 비교는 기존 top10/25% 반영 정책과 30종목 분산 core+제한된 tilt다. 핵심 변경은 종목 집중/교체 완화이며 동시에 모델 context·보정·LLM 프롬프트를 바꾸지 않는다. 노출·선택·비용 제거 ablation으로 어떤 요소가 개선했는지 남긴다.
+규정: long-only, 종목별 최대30%, 종목 합계≤1, 나머지 현금, 거래 총금액의0.1% 비용. 부동소수 오차도 검사한다. 원본 공식 JSON schema로 검증한다.
+TARGET_WEIGHTS와 HOLD_SHARES를 구분한다. 주식 비중 전부0은 전액 현금으로 바꾸라는 의미다. HOLD_SHARES를 all-zero decision.json으로 저장하지 않는다. R2~R7에 새 거래를 하지 않는 일별 전략은 의도적 미제출로 수량을 유지하되 매 라운드 시계·입력·계좌·오류를 점검한다. 이전 target weights를 재제출하면 drift를 되돌리는 거래와 비용이 생길 수 있다.
+공식 earliest-attempt 규칙 때문에 invalid 업로드를 나중에 교체할 수 있다고 가정하지 않는다. 실제 업로드는 별도 승인 범위이며, 향후 네트워크 결과가 불명확하면 접수 확인부터 하고 중복 제출하지 않는다.
+검증: 미래 가격/미래 bar 추가 또는 변조가 현재 prediction/decision을 바꾸지 않는지 실제 모델까지 확인; ticker permutation 정렬; 비용·거래·현금·NAV 독립 대조; account stale·데이터 누락·모델 오류·schema invalid·LLM timeout·프로세스 재시작·DST·조기 폐장. 성공한 후 필요 없이 전체 실험을 반복하지 않는다.
+
+8. 거래용 LLM도 구현하고 효과를 별도로 검증
+연구 Codex worker와 실제 투자 판단에 쓰는 LLM은 다르다. Ruflo의 Codex 로그인만으로 거래용 API가 준비되었다고 쓰지 않는다. Anthropic API는 연구 worker 실행에 필수가 아니다.
+거래용 모델은 공식 허용 목록에서 선정한다. 우선 후보 GPT-5-mini이며 실제 지원 크레딧의 provider/model 목록이 다르면 허용 모델 중 그 지원 경로를 선택한다. 현재 Codex CLI 기본 모델을 거래용 LLM으로 우회 사용하지 않는다. provider/model/version/prompt/inference/API 설정을 고정·공개한다.
+첫 역할은 수치 모델의 예측을 대체하는 자유로운 종목 선택이 아니라, 제한된 위험 상태 판단이다. 입력: 익명 종목 ID, cutoff 이전 return/volatility/drawdown/시장 폭, 예측 신뢰도, 현재 노출·현금·거래비용 추정. 뉴스/브라우징/추가 도구는 첫 단계에서 끈다. 날짜/종목명을 가려 과거 사건 회상의 영향을 줄이되 사전학습 오염을 해결했다고 주장하지 않는다.
+출력 JSON: {risk_mode: normal|cautious|defensive, reason_codes: 사전 정의 enum 배열}. LLM이 종목 비중을 직접 만들거나 위험 한도를 높이지 못하게 한다. 고정 코드가 위험 노출 상한1.0/0.5/0.25로 변환하는 초기 가설을 사전등록한다. 최종 비중은 숫자 모델/포트폴리오 정책과 공식 규정 검사에서 생성한다. 이 mapping은 임의 연구 설정이지 공식 규정이 아니다.
+실패/timeout/unknown enum의 정책은 검증된 수치 정책으로 복귀한다. 입력/계좌 자체가 stale면 HOLD_SHARES로 별도 처리한다. LLM 장애를 all-cash 청산으로 자동 변환하지 않는다.
+실제 호출은 R1 하루1회, 최초 실험4개15일 창의60 snapshots + fixture4회 + 재현성 반복16회 = 최대80회다. prompt≤2500tokens, output≤300tokens, 호출 timeout30초, online 추가 재시도0회. 고정 가능한 inference 설정을 사용하고 모델이 지원하지 않는 temperature 옵션을 억지로 지정하지 않는다. 응답을 동일 input/prompt/model hash로 캐시한다. 실제 크레딧 배정량에 맞춰 더 낮은 상한을 실행 전에 등록한다. 기본 유료 지출 상한0원.
+동일 예측·snapshot·비용을 사용하여 수치 정책만 / 동일 위험 판단의 수치 규칙 / LLM 위험 판단+단순 분산 core(LLM 역할만) / 숫자 모델+LLM hybrid를 비교한다. hybrid에서 LLM 판단 제거 비교도 반드시 한다. 좋은 응답만 골라 계좌에 넣지 않는다. 변동성이 낮아졌다는 것만으로 LLM alpha라고 부르지 않는다.
+LLM이 기여하지 못해도 구현·검증 결과를 남긴다. 거래 판단에 채택하려면 사전 기준을 통과해야 한다. 지원 API가 없거나 결과가 부진하면 shadow로 유지하며 숫자 모델 연구와 사전검증 준비는 진행한다. 사용자 요구인 LLM 구현을 임의로 삭제하지 않는다.
+
+9. 앙상블은 통과한 후보에만 적용
+서로 다른 family 중 단독 모델 비교를 통과한 최대2개를 고른다. 첫 조합은 동등 비중의 보정된 수익률 또는 동일 척도의 종목 score 평균이다. 서로 다른 단위의 raw price/probability/return을 그냥 더하지 않는다.
+각 단독 / 단순 평균 / 성분 하나 제거 / 같은 노출의 선택 제거를 비교한다. 이미 계산한 단독 결과는 정확한 hash가 일치하면 재사용한다. 두 모델의 오차가 다른지와 개선이 한 창에 몰리지 않는지를 확인한다. 단독 모델의 실패를 앙상블로 감추지 않는다. 두 후보가 통과하지 않으면 억지 앙상블을 실행하지 않는다. 학습 stacking은 초기 범위에 넣지 않는다.
+
+10. 계산·시간 한도와 실패 전환
+2026-10-07 한국시간18:00까지의 이 계획 전체 상한: 새 계좌128개, fit4회, fresh forecast-origin model invocation2400회, 거래용 LLM80회, science compute 총12시간. references·smoke·mock·retry도 계좌/fit 정의에 맞게 포함한다. calibration fit도 fit이며 여러 모델/worker에 예산을 각각 복제하지 않는다. 기존 완료 결과 재사용은 새 실행 수0이며 검증만 별도 기록한다.
+사이클 상한: 계좌36개, fit2회, 신규 후보 settings4개, science elapsed180분, fit별60분. 고정 대조군을 settings에 중복 산입하지 않지만 그 대조군의 실제 계좌 실행은36개 한도에 포함한다. 단계 총잔여 예산과 사이클 상한 중 작은 값을 적용한다. 불가능한 작업은 실행 전에 쪼개거나 보류하며 사후 상한을 높이지 않는다. 과학 compute외 모델 다운로드/리뷰·웹 탐색 시간도 별도 원장에 남긴다.
+모델 family별 초기 설정1개, 근거 있는 수정 최대1개다. 두 번 연속 같은 결함이면 다른 family/목적 함수로 전환한다. 낮은 신호를 비용 문턱만 낮춰 거래를 늘리는 것을 개선으로 등록하지 않는다. 목표가 α이면 raw IC/선택 수익이 양수이고 여러 기간에서 일관되는지를 진단한다. risk-only 후보에는 적절한 분포/위험 대조를 적용한다.
+포트폴리오 개발 gate 제안: 동일 노출 대조군 대비 평균 비용 후 수익 개선>0, 네 창 중≥3개 개선, 평균Sharpe 비악화, worst MDD가 대조군보다0.25%p 넘게 악화하지 않음. 이 기준과 비용/turnover 조건은 초기 등록에서 고정하며 결과를 보고 완화하지 않는다. 해당 gate는 공식 기준이 아니고 통과도 미래 수익 보장이 아니다. 불확실성은 별도 표시한다.
+동결 확인 실패 후 그 확인 기간을 튜닝 자료로 되돌리지 않는다. 유망 후보가 없으면 단순 분산/현금 대비 차이 없음으로 보고하고, 근거가 다른 방법론을 최대30분·일차 출처6개 이내에서 찾아 새 후보 한 개를 제안한다. 남은 시간/예산 안에서 실행 가능한 경우만 다음 사이클로 간다. 예산·날짜 상한이면 봉인하고 운영 준비를 완료한다. 이 시점의 연구 종료와 '성과 목표 달성'을 구분한다.
+
+11. Ruflo 역할·호출·병렬화
+dot: 가설·예산·우선순위·상태·승격의 유일한 책임자. Ruflo는 하위 작업 조정 도구이며 두 번째 무한 연구 루프가 아니다.
+literature: 원 논문/공식 코드와 기존 실패를 대조해 새 가설·이식 난이도·규정 적합성을 설명한다. 현재 sidecar worker는 네트워크가 제한되므로 dot이 찾아 검증한 일차 출처를 파일로 저장하고 입력 packet으로 제공한다. 요청만 써놓고 worker가 웹 검색했다고 보고하지 않는다.
+model: 격리 proposal 디렉터리에서 adapter/LLM/portfolio 코드를 구현한다. 연구 프로젝트나 평가 기간을 임의 수정하지 않는다. 학습/백테스트를 실행하지 않는다.
+reviewer: 구현한 사람과 다른 worker, 코드·수식·입력 hash·분할·예산·원장·실제 결과 artifact를 검토한다. 수익률 보고서만 읽고 전부 검증됐다고 쓰지 않는다. pre-run과 post-run을 구분한다.
+experiment: 정확히 검토·사전등록된 driver만 기존 Guard와 자원 gate를 통해 실행한다. 명령·장치·실제fit/계좌/forecast/API 횟수를 저장한다. worker shell에서 별도 실험을 실행하지 않는다.
+analyst: 봉인 결과를 대조하고 노출·비용·선택·LLM·앙상블 성분 제거를 분석한다. 결과를 보고 코드·seed·프롬프트를 수정하지 않는다.
+24GiB Mac: 문헌 packet 분석/독립 코드 제안/완료 결과 분석처럼 독립인 작업만 최대3workers, 평소2workers. 모델 학습·MPS/MLX 무거운 추론은 컴퓨터 전체1개 슬롯. 도입 때 --memory-gib 24를 지정한다. 제안 코드 검토는 제안 완료 후, 분석은 실험 봉인 후, 승격은 리뷰 후다. dependency를 시간 절약 명목으로 무시하지 않는다. worker에는 해당 역할에 필요한 요약·코드·봉인 artifact만 전달한다. 매 worker마다 전체 대화·전체 과거 결과를 넣지 않는다.
+Ruflo metadata의 agent_spawn 성공은 실제 Codex 실행이나 GPU 학습을 뜻하지 않는다. 이 어댑터는 실제 Codex CLI worker를 실행하며 연구에 Anthropic API가 필수가 아니다. Anthropic 기반 agent_execute는 사용하지 않는다.
+GPU bridge는 아직 실제 MPS driver end-to-end 검증이 없다. 0fit CPU fixture → 독립 리뷰 → 등록된 극소 MPS smoke를 기존 전체 예산에 포함해 확인한 뒤 사용한다. 기존 legacy driver는 새 flock을 따르지 않을 수 있으므로 dot이 idle boundary에서 compute 소유권을 넘기고 ps 검사도 한다. 연결 작업에30분을 넘게 쓰면 기존 검증된 Guard driver로 실험을 직렬 수행하고 Ruflo는 문헌/구현/리뷰/분석에 사용한다. 통합 완료라고 허위 보고하지 않는다.
+Ruflo 장애면 같은 DAG를 직렬 처리하고 완료 artifact를 재사용한다. interrupted/failed 작업은 원인을 검토한 명시적 새 attempt로만 재등록한다. 자동 replay로 예산을 중복 소모하지 않는다.
+
+12. 날짜별 순서와 실제 최신 입력 준비
+10/4: 상태/원장/평가 노출표·공통 계약 고정, 최신 논문 packet, 네 family 격리 사전검사, agent/LLM interface 구현. 무료 live input 경로와 필요한 과거140bar 확보 가능성도 운영 track에서 확인한다. 오래된 parquet와2026년 사이 공백을 이어붙였다고 속이지 않는다.
+10/5: 고정된 예측 진단 → 탈락 판정 → 통과 후보의 동일 allocator 비용 포함 비교. 예측 캐시 재사용. 최신 입력 경로의30종목·timezone·수신시각·요청 한도·공개 이용조건을 확인한다. 기존 API 키는 로컬 secret으로만 사용하고 로그/packet에 넣지 않는다. paid/private feed는 쓰지 않는다. 뉴스는 초기 단계에 추가하지 않는다.
+10/6: 통과 최대2후보의 저회전율/앙상블 비교, 지원된 허용 LLM의 실제 shadow 및 제거 실험. 최신 데이터에 공식 deadline 이전 사용 가능한 completed bar가 들어오는지 리허설한다.
+10/7 한국시간18:00까지: 후보1개와 안전 fallback 동결,14round replay·재시작·실제 입력/시계·LLM latency·schema·계좌 대조. 실제 submit/auth는 별도 승인 범위다. 테스트가 실패하면 바로 수정하고 영향받은 최소 경로만 재검증한다. 모델 구조를 매일 새로 바꾸느라 운영 동결을 넘기지 않는다.
+사전검증 첫 deadline: 10/8 한국시간22:10 이전; 첫 실행22:30. 사전검증은10/8~9 미국 거래일14round이며 마지막 마감 평가는10/10 한국시간05:00. 단2일의 실전 결과로 alpha가 입증됐다고 쓰지 않는다.
+본대회: 10/12~30 미국15거래일105round. 한국시간10/12 밤 시작~10/31 새벽05:00 종료. 공식 단계 등록·최종 자료 준비는 연구와 별도 체크하되 직접 전송하지 않는다.
+API 지원 신청은 사용자 제공 이메일 기준 한국시간10/4 13:00~10/6 12:59다. LLM 실험을 계획하므로 신청 권장은 타당하나 자동 이메일 전송은 하지 않는다. 지원되는 실제 model/provider와 배정량은 확인해야 한다.
+dot 지시문이 앱/컴퓨터의 가동 상태나 자동화 스케줄을 대신하지는 않는다. 고정 시각 wakeup/반복 실행이 설정되어 있는지 읽기 전용 확인하고, 미설정이면 완료됐다고 쓰지 않는다. 실제 계속 실행에는 해당 실행 환경이 접근 가능해야 한다.
+
+13. 반드시 남길 산출물과 보고 방식
+data_contract.json, exposure_map.csv, candidate_registry.json, immutable_preregistrations/, forecast cache+hash, model lineage/params/device, source packet, science ledger, API ledger, decision/action logs, trades/cash/NAV, 네 지표와 exposure/cost 분해 CSV, 통과/탈락 이유, ablation table, 독립 리뷰의 근거 digest, next_hypothesis/next_command를 저장한다.
+짧은 한국어 상태 보고는 '이번에 무엇을 변경 / 실제 몇 회 실행 / 어떤 대조군 대비 어떤 결과 / 원인과 한계 / 다음 실행'의 순서다. 전체 완료/운영 준비 완료/성과 후보 검증/계획만 완료를 구분한다. 성과가 나쁘면 실패라고 보고한다. 설계·fixture만 만든 LLM을 실거래 API까지 검증됐다고 쓰지 않는다.
+사이클 한도가 끝났다는 이유만으로 사용자에게 승인 문구를 다시 받아오지 않는다. 이 지시 범위와 총예산 안의 다음 근거 있는 사이클은 스스로 사전등록·검토·실행한다. 사용자가 중단을 요구하면 중단한다.
+
+14. 근거 출처 (모델 우위 주장은 이 대회에 자동 이전되지 않는다)
+Chronos-2(2025): https://arxiv.org/abs/2510.15821
+Chronos 공식 구현/API: https://github.com/amazon-science/chronos-forecasting
+Moirai-2 공개 릴리스/코드: https://github.com/SalesforceAIResearch/uni2ts
+Moirai checkpoint: https://huggingface.co/Salesforce/moirai-2.0-R-small
+TimesFM 릴리스/라이선스/MLX 안내: https://github.com/google-research/timesfm
+Diffolio(2025/2026): https://arxiv.org/abs/2511.07014 ; https://arxiv.org/html/2511.07014v2
+Factor-Based Conditional Diffusion(2025, 중국 A주; 예비 방법론): https://arxiv.org/abs/2509.22088
+FinCast(2025): https://arxiv.org/abs/2508.19609 ; https://github.com/vincent05r/FinCast-fts
+금융 수익률 foundation model 평가(2026): https://arxiv.org/abs/2606.27100
+FinVerse(2026; 예측 오차와 금융 목적 평가의 차이): https://arxiv.org/abs/2608.03259
+StockBench(2025; LLM 성능과 buy-hold 비교): https://arxiv.org/abs/2510.02209
+FinRL-DeepSeek(2025; LLM 위험 판단 설계 참고): https://arxiv.org/abs/2502.07393
+공식 규정: https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/rules.md
+공식 평가: https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/evaluation.md
+허용 LLM/외부자료: https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/llm_and_external_data.md
+dot 제어/작업: https://learn.chatgpt.com/docs/dots/controls ; https://learn.chatgpt.com/docs/dots/tasks-and-memory

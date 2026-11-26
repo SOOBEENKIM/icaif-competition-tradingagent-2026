@@ -1,0 +1,109 @@
+ICAIF 2026 — dot 아래에 Ruflo와 Codex 연구 작업자를 연결한 검토 결과
+작성일: 2026-10-03
+
+Anthropic API는 필요하지 않습니다. 이 통합은 현재 ChatGPT 계정으로 로그인된 Codex CLI를 실제 작업자로 사용합니다. Ruflo에는 역할과 작업 상태를 기록하며, Ruflo의 Anthropic 기반 agent_execute를 호출하지 않습니다. 별도 OpenAI API 키도 요구하지 않습니다. Codex 실행은 기존 계정의 사용 한도를 소모합니다.
+
+어댑터란 작업 관리 도구와 실행 도구를 연결하는 작은 프로그램입니다.
+dot → 작업 명세 → Ruflo 작업 등록 → 어댑터가 실제 Codex 실행 → 결과 및 파일 검증 → Ruflo 완료 상태 → dot 판단.
+실험은 Codex가 임의 셸 명령으로 실행하지 않고, 별도의 사전등록된 Python 드라이버가 담당합니다.
+
+1. 공식 코드에서 확인한 범위
+
+Ruflo 공식 저장소의 Codex 문서는 Ruflo를 orchestration/state/memory, Codex를 실행기로 구분합니다. npm 배포본 3.51.1을 직접 검사한 결과 agent_spawn은 역할 메타데이터를 등록했습니다. 별도 agent_execute는 Anthropic provider 경로를 사용했습니다. coordination_orchestrate에는 상태 등록만 하는 부분도 있어, 이름에 orchestrate가 있다고 실제 연구원이 실행됐다고 판단하지 않았습니다.
+
+이번 어댑터는 agent_execute 및 임의 실행 도구를 허용하지 않습니다. swarm_init, swarm_status, agent_spawn, agent_list, task_create, task_list, task_update, task_status의 8개 도구만 허용합니다. CLI의 --tools는 공개 도구 목록을 필터링하지만 호출 권한 전체를 보장하지 않으므로, 클라이언트에서도 동일한 허용 목록을 강제했습니다.
+
+Ruflo 패키지는 3.51.1입니다. 해당 배포본 MCP initialize의 serverInfo.version은 3.0.0으로 응답했습니다. 이를 패키지 버전이나 실행기 성능으로 해석하지 않습니다. 실제 Codex 프로세스 PID·종료 코드·구조화 응답이 있어야 작업이 실행된 것으로 셉니다.
+
+공식 출처:
+https://github.com/ruvnet/ruflo
+https://github.com/ruvnet/ruflo/blob/main/v3/@claude-flow/codex/README.md
+https://registry.npmjs.org/ruflo/3.51.1
+https://registry.npmjs.org/@claude-flow%2Fcli/3.51.1
+
+2. 기존 연구 구조와 삽입 위치
+
+기존 v4 연구에는 사전등록, 원본/소스/체크포인트 해시, 예측 캐시, 계좌 비용 계산, 독립 대조, 사이클 결과와 research_state가 있습니다. 여러 실험 드라이버의 Guard 형식이 같지는 않습니다. 따라서 Ruflo에 별도 연구 상태나 별도 과학 예산을 만들고 기존 Guard를 대체하면 충돌할 수 있습니다.
+
+dot이 연구 책임자입니다. 가설, 데이터 분할, 예산, 평가 기준, 후보 채택과 다음 사이클은 기존 연구가 계속 소유합니다. Ruflo는 필요할 때의 작업 등록과 상태판 역할만 합니다. 어댑터의 jobs.sqlite는 연구 작업자의 실행 상태이며 공식 계좌 실행 수·모델 학습 수·최종 성과를 대체하지 않습니다.
+
+현재 v4에서는 Sundial과 Diffusion-TS 계열 DDPM을 실제로 학습·비교한 기록이 있습니다. 최신 실행을 읽었을 때는 D4 diffusion 후속 사이클이 진행 중이었습니다. 이번 통합 때문에 기존 v4 소스, 연구 지시문, research_state, 계좌 결과, 모델 환경 및 데이터를 변경하거나 프로세스를 종료하지 않았습니다.
+
+적합한 삽입 지점은 한 사이클의 검증과 기록이 끝난 뒤, 다음 가설의 코드·실험을 시작하기 전입니다. 기존 실험이 진행 중이면 문헌 검토나 완료 결과 분석만 가능합니다. 자원 검사에 실패하거나 기존 Python 실험이 감지되면 새 연산은 보류합니다.
+
+3. 역할과 호출 조건
+
+literature: 원논문·공식 코드로 방법론을 확인하고 입력 길이, 예측 지평, 손실함수와 계산 요구를 정리합니다. 시장·뉴스 데이터 수집, 학습, 후보 채택은 하지 않습니다.
+model: 격리된 proposal 폴더에서 코드 후보를 작성합니다. 라이브 프로젝트를 수정하거나 학습·백테스트를 시작하지 않습니다.
+experiment: 독립 리뷰를 통과한 사전등록 드라이버를 자원 잠금 아래 실행합니다. 실제 계좌/학습 예산과 검증은 기존 과학 Guard가 책임집니다.
+analyst: 이미 완료·검증된 자료를 같은 비교군으로 해석합니다. 수익률뿐 아니라 비용, 노출, 회전율, 최대 낙폭, 목표 지평, ablation을 구분합니다. stress를 이용한 튜닝은 금지합니다.
+reviewer: 작성자와 다른 Codex 프로세스의 새 문맥으로 정확한 파일 해시를 검토합니다. 직접 구현하거나 학습하지 않습니다. 승인 뒤 파일이 바뀌면 해당 승인을 재사용할 수 없습니다.
+
+단순한 설정 확인 하나에는 Ruflo를 쓰지 않습니다. 방법론 공백, 독립 리뷰, 독립 가설 비교, ablation 분석, 반복 실패의 원인 검토가 필요할 때만 씁니다. 도구를 쓰는 것이 목적이 되어 연구 작업자를 무조건 다섯 명 실행하지 않습니다.
+
+4. 병렬화와 자원
+
+dot은 명세의 max_workers를 1~3으로 선택합니다. 메모리가 미확인 또는 16GB 이하이면 최대 2, 8GB 미만이면 1로 제한하며 기존 연산이 실행 중일 때도 최대 2로 줄입니다. 실제 동시 수는 의존 관계와 준비된 작업 수에 따라 더 적습니다. 이를 연구 성능의 최적값이라고 주장하지 않습니다.
+
+서로 독립적인 문헌 탐색·완료 결과 분석, 서로 다른 proposal 폴더의 코드 후보는 병렬화할 수 있습니다. 작성자 → 리뷰어 → 사전등록 실험 → 결과 분석 → 채택 검토는 순서를 지킵니다. 같은 파일, 같은 연구 상태, 같은 모델 캐시, 같은 계좌 ledger를 여러 작성자가 동시에 수정하지 않습니다.
+
+Mac에서는 CUDA를 사용할 수 없습니다. 기존 모델의 CPU/MPS 경로를 유지합니다. 자원 잠금은 CPU 학습·MPS·CUDA 요청 모두 합쳐 한 드라이버만 허용하도록 보수적으로 구현했습니다. 원격 GPU를 자동 구매하거나 연결하지 않습니다.
+
+주의: 기존 드라이버는 새 compute.lock을 알지 못합니다. 따라서 lock만 추가했다고 기존 실행까지 통제할 수는 없습니다. dot이 기존 연산을 끝낸 뒤 다음 연산의 소유권을 exclusive_sidecar_compute로 넘겨야 합니다. 넘긴 동안 다른 경로에서 모델/계좌 작업을 실행하지 않아야 합니다. process inventory가 불가능하면 연산은 보류합니다. 현재 실행 중인 실험에 새 잠금을 강제로 끼워 넣지 않았습니다.
+
+새 experiment executor는 experiments/ruflo_candidates 아래의 새 사이클만 허용합니다. legacy Guard의 형식이 확인되지 않으면 추측해서 실행하지 않습니다. 기존 드라이버를 연결하려면 같은 Guard의 예산을 유지하는 작은 출력 계약이 필요합니다.
+사전등록에는 sidecar_budget_contract=existing_guard_v1과 limits가 있어야 합니다. limits 상한은 계좌 36회, fit 2회, fit 3600초, 사이클 10800초입니다. 기존 지시문이 더 작으면 더 작은 한도를 적용해야 합니다. 이 상한은 추가로 허용된 별도 예산이 아닙니다.
+검토된 요청에는 드라이버와 사전등록 SHA256, 정확한 argv, 기존 Python 환경, 새 사이클 경로, 작성자/리뷰어 작업 ID를 기록합니다. 검토된 요청과 실제 요청의 바이트도 같아야 합니다.
+드라이버는 실행 전에 기존 Guard로 각각의 실제 시도를 예약해야 합니다. 끝나면 같은 ledger를 sidecar_scientific_ledger.json의 calls로 내보내고, sidecar_completion.json에 실제 account_attempts/fits와 limits를 적습니다. adapter는 중복 키, 미해결 예약, 완료 요약과 ledger의 불일치를 거부합니다. 이것은 모든 모델 내부 호출을 OS 수준에서 자동 계수하는 기능은 아닙니다. 기존 Guard와 독립 검증을 유지해야 합니다.
+
+이번 통합 검증은 CPU의 0계좌·0학습 드라이버 예제로 했습니다. 실제 MPS 학습을 추가 실행하지 않았고, v4의 진행 중인 diffusion 성과를 이번 어댑터의 검증 성과로 세지 않았습니다. 새 어댑터로 실모델을 실행하는 첫 단계는 기존 작업 종료 후 dot이 만든 제한된 새 사이클이어야 합니다.
+
+5. 설치 전 검증과 의존성
+
+공개 npm 아카이브를 먼저 다운로드하여 registry의 SHA512 integrity와 대조하고 코드와 설치 hook을 검토했습니다. 아카이브 경로 탈출과 링크를 거부했습니다. 이 검사는 다운로드 무결성 대조이며 공급자 전체의 독립 보안 인증을 뜻하지 않습니다.
+
+설치 전에 macOS sandbox-exec로 별도 폴더 쓰기 성공, 폴더 밖 사용자 파일 읽기/쓰기 거부, 네트워크 거부를 실제 확인했습니다. Ruflo 런타임은 사용자 데이터와 다른 임시 데이터 읽기를 막고 별도 root에서만 쓰도록 실행합니다. Darwin/Node 동작에 필요한 시스템 파일 읽기와 파일 메타데이터까지 전부 숨기는 프로필은 아닙니다.
+
+그 뒤 별도 runtime에 ruflo 3.51.1과 @claude-flow/cli 3.51.1을 설치했습니다. 모든 설치 lifecycle script 및 optional dependency를 비활성화했습니다. ruflo init --codex, 글로벌 MCP 등록, 루트 AGENTS/.agents/.codex 생성은 수행하지 않았습니다. 별도 Anthropic 키나 기존 API 키를 Ruflo에 전달하지 않습니다. npm 다운로드 단계만 네트워크를 허용하고 실제 Ruflo MCP 실행은 네트워크를 차단합니다.
+
+최초 npm audit에서 toml의 취약점으로 인한 high 항목 3개가 보고됐습니다. TOML 4.2.0을 실행 전 검사한 뒤 override로 고정했습니다. 일반 TOML 파싱, 중첩 깊이 제한, prototype 오염 방지 및 실제 MCP 재시작을 재검증했습니다. 수정 후 npm audit는 알려진 취약점 0건입니다. 이는 감사 시점의 알려진 항목만을 의미합니다.
+https://github.com/advisories/GHSA-82x6-q7mm-w9cf
+https://github.com/advisories/GHSA-v5mp-jgw5-2x6j
+
+Codex 작업자는 별도 native Codex sandbox를 사용합니다. reviewer/analyst/literature는 read-only, model은 격리 작업 폴더의 workspace-write입니다. --ephemeral과 --ignore-user-config로 새 문맥을 만들고 글로벌 사용자 MCP/hook 설정을 불러오지 않습니다. 기존 인증은 유지합니다. --model을 지정하지 않아 CLI 기본 모델을 사용하며, 데스크톱 연구 대화의 모델 설정을 자동 복제한다고 주장하지 않습니다. literatures의 웹 검색 설정이 별도로 필요하면 CLI 도움말을 확인해 명시적으로 활성화해야 합니다.
+
+6. 검증 결과와 실제 실행 수
+
+설치 전 sandbox 경계 검사 통과.
+실제 Ruflo MCP 초기화 및 허용 도구 8개 확인.
+금지된 agent_execute 호출 거부 확인.
+MCP 재시작 후 완료된 작업의 상태 보존 확인.
+실제 Codex 작업자 3개 실행: writer·analyst 병렬, 그 뒤 별도 independent_reviewer.
+작업 묶음 약 85.8초, 실행 PID 58425·58426·58517, 종료 코드 0, 실제 독립 리뷰 approve와 해시 결합 확인.
+Codex가 작성한 순수 함수 예제의 경계 12개를 host에서 검사하여 통과.
+25개 단위/고장 테스트 통과: 중복 claim, 재개 시 완료 작업 재실행 방지, spec 불변, 의존 관계, 실패 전파, runtime Ruflo 고장 후 순차 처리, 자원 잠금, 기존 실험 감지, 검토 뒤 파일 변경 거부, 제한된 CPU 드라이버와 재실행 차단 등.
+이 테스트의 fake worker/CPU 예제는 기술 검증용 합성 예제입니다. 실제 과학 모델 학습과 계좌 백테스트는 0회이며 거래 수익률 개선 실험은 이번 통합 범위에 포함되지 않습니다.
+
+7. 실패 시 처리
+
+Ruflo가 시작되지 않거나 실행 중 끊기면 같은 DAG를 순차 Codex 실행으로 계속 처리합니다. 이미 완료된 작업은 보존하고 재실행하지 않습니다. 진행 중인 작업은 끝나도록 두며 이후 작업만 순차화합니다.
+Codex 자체가 로그인·사용 한도·시간 제한으로 실패하면 성공으로 기록하지 않습니다. 작업 packet과 task_prompt.txt, 로그를 dot에 남깁니다. dot은 사용 가능한 기존 실행 방식으로 동일한 범위의 작업을 처리하거나 실제 장애를 보고합니다.
+중단 시 RUNNING 기록은 자동 재실행하지 않습니다. 실제 프로세스와 quota/ledger를 확인하여 정산해야 합니다. 성과가 나쁘다는 이유로 캐시·ledger·실패 기록·holdout을 지우지 않습니다.
+세 번의 같은 계열 실패 후에는 근거 있는 다른 가설/구조로 전환합니다. 거래 문턱을 낮추거나 기준 비교군을 바꾸어 성공을 만들어내지 않습니다. 계속 진행 승인은 기존 사용자 지시 범위에서 유지되며 새 외부 권한이 실제 필요한 경우만 해당 장애를 구분합니다.
+
+8. 실행 위치
+
+어댑터: /Users/soobeenkim/Projects/ICAIF2026/orchestration/ruflo
+진입점: /Users/soobeenkim/Projects/ICAIF2026/scripts/research_orchestrate.py
+검증 증거: orchestration/ruflo/verification 및 runs/real_codex_adapter_smoke_v1
+현재 연구에 자동 삽입하는 watcher/daemon/두 번째 연구 루프는 만들지 않았습니다. 기존 연구 대화가 다음 경계에서 DOT_HANDOFF.txt를 읽고 필요한 작업 묶음을 명시적으로 호출하도록 준비했습니다. 지금 진행 중인 실험은 종료시키지 않았습니다.
+
+프로젝트 폴더에서 명세를 먼저 검토:
+.venv-model-comparison/bin/python scripts/research_orchestrate.py plan --spec orchestration/ruflo/examples/research_review.json --legacy-busy
+
+완료 자료의 읽기 전용 작업 묶음을 실제 실행:
+.venv-model-comparison/bin/python scripts/research_orchestrate.py run --spec orchestration/ruflo/examples/research_review.json --legacy-busy
+
+같은 ID/spec를 다시 실행하면 완료된 작업은 재실행하지 않습니다. 파일이나 작업 조건을 바꿀 때에는 과학적 근거와 별도 bundle ID를 명시해야 합니다. 기존 파일/실험 경로를 실제 존재하는 완료 자료로 확인한 뒤 호출하세요. 연구 책임자의 범위를 넘는 자동 승격은 없습니다.
+
+추가 보존 확인: 설치 전 스냅샷과 기존 소스 52개를 대조했습니다. 진행 중인 연구에서 audit_current_cycles.py 한 파일의 변경이 관찰됐으며 이 파일은 배포 대상에 포함되지 않았습니다. 해당 파일을 되돌리지 않았습니다. 우리 배포는 orchestration/ruflo와 새 scripts/research_orchestrate.py만 추가했으며 기존 파일 덮어쓰기 0건입니다. 실행 중인 research_state는 정상적으로 변하므로 정적 파일처럼 고정하지 않았습니다.

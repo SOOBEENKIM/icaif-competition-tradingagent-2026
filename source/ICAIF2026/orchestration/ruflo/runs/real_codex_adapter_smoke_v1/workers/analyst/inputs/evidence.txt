@@ -1,0 +1,2 @@
+Coordination verification only: a registered agent is not evidence of an executed model or experiment.
+Actual Codex invocations must be counted from process records, outputs and exit codes. Ruflo agent_spawn only registers metadata. Scientific fit and portfolio-account counts belong to the existing experiment driver, not to the number of registered workers. A passing technical test is not evidence of profitable trading.

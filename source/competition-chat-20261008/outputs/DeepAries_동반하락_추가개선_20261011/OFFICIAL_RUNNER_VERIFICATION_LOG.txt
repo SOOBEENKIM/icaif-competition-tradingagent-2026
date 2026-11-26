@@ -1,0 +1,22 @@
+test_account_change_blocks_upload (__main__.Tests.test_account_change_blocks_upload) ... ok
+test_all_105_rounds_processed_without_session_length_limit (__main__.Tests.test_all_105_rounds_processed_without_session_length_limit) ... ok
+test_consumed_slot_never_calls_feed_or_policy (__main__.Tests.test_consumed_slot_never_calls_feed_or_policy) ... ok
+test_dryrun_does_not_upload_or_accept_production_state (__main__.Tests.test_dryrun_does_not_upload_or_accept_production_state) ... ok
+test_every_105_window_and_exclusive_deadline (__main__.Tests.test_every_105_window_and_exclusive_deadline) ... ok
+test_every_mutation_blocked_in_dry_run (__main__.Tests.test_every_mutation_blocked_in_dry_run) ... ok
+test_fee_gate_matches_post_fee_account_equation (__main__.Tests.test_fee_gate_matches_post_fee_account_equation) ... ok
+test_final_close_requires_official_exact_close (__main__.Tests.test_final_close_requires_official_exact_close) ... ok
+test_hold_restarts_without_upload (__main__.Tests.test_hold_restarts_without_upload) ... ok
+test_llm_invalid_evidence_and_timeout_fallback (__main__.Tests.test_llm_invalid_evidence_and_timeout_fallback) ... ok
+test_probe_state_is_separate_and_production_cannot_redirect (__main__.Tests.test_probe_state_is_separate_and_production_cannot_redirect) ... ok
+test_restart_credit_daily_reset_and_rate_spacing (__main__.Tests.test_restart_credit_daily_reset_and_rate_spacing) ... ok
+test_source_deadline_guard_reserves_nothing (__main__.Tests.test_source_deadline_guard_reserves_nothing) ... ok
+test_stale_hour_mask_and_no_future_hour (__main__.Tests.test_stale_hour_mask_and_no_future_hour) ... ok
+test_trade_uses_actual_account_and_official_only (__main__.Tests.test_trade_uses_actual_account_and_official_only) ... ok
+test_uncertain_upload_recovers_original_bytes (__main__.Tests.test_uncertain_upload_recovers_original_bytes) ... ok
+test_wrong_phase_and_other_submissions_blocked (__main__.Tests.test_wrong_phase_and_other_submissions_blocked) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.473s
+
+OK

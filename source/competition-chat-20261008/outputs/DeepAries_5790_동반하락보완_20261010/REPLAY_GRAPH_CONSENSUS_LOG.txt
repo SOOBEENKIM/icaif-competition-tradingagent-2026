@@ -1,0 +1,90 @@
+{"policy": "runtime_graph_blend5_complete_features", "scenario": "complete_11_sessions", "cumulative_return": 0.0373241363539485, "sharpe_ratio": 8.693456997627969, "maximum_drawdown": 0.012578064588739129, "turnover": 0.011817990867995521, "total_fees": 907.1850479431051, "trade_rounds": 5, "average_stock_exposure": 0.8288448798001181, "completed_periods": 77, "uploads": 0}
+{"policy": "runtime_graph_blend5_complete_features", "scenario": "15_sessions_one_round_cancelled", "cumulative_return": 0.0562117995811696, "sharpe_ratio": 7.694331341673605, "maximum_drawdown": 0.016855857782548955, "turnover": 0.00919226738692416, "total_fees": 962.0934253266355, "trade_rounds": 4, "average_stock_exposure": 0.8024797942591244, "completed_periods": 104, "uploads": 0}
+{"policy": "runtime_graph_blend5_complete_features", "scenario": "actual_validation_dates_replay", "cumulative_return": -0.0031243948824402, "sharpe_ratio": -2.349664417807919, "maximum_drawdown": 0.012659706498470938, "turnover": 0.06474337094116299, "total_fees": 905.5026477137876, "trade_rounds": 3, "average_stock_exposure": 0.7502383069061705, "missing_observation_rounds": ["validation-2026-10-08-r2"], "execution_and_return_endpoint_prices": "official", "oct8_drawdown_close": "Twelve Data; organizer equality not verified for all30", "diffolio_macro_2026_refreshed": false, "uploads": 0}
+Traceback (most recent call last):
+  File "/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/evaluate_candidates.py", line 75, in <module>
+    p=argparse.ArgumentParser();p.add_argument('--variant',choices=VARIANTS,required=True);a=p.parse_args();run(a.variant)
+                                                                                                            ^^^^^^^^^^^^^^
+  File "/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/evaluate_candidates.py", line 70, in run
+    for name,v in [('ledger',ledger),('metrics_input',inp),('metrics',metrics),('summary',summary)]: (folder/f'{name}.json').write_text(json.dumps(v,indent=2)+'\n')
+                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+          ^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 202, in encode
+    chunks = list(chunks)
+             ^^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 430, in _iterencode
+    yield from _iterencode_list(o, _current_indent_level)
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 326, in _iterencode_list
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 439, in _iterencode
+    o = _default(o)
+        ^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 180, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type bool is not JSON serializable
+{"policy": "runtime_graph_blend10_complete_features", "scenario": "complete_11_sessions", "cumulative_return": 0.0371578745294668, "sharpe_ratio": 9.025412666795152, "maximum_drawdown": 0.011974132803991249, "turnover": 0.011778791203588544, "total_fees": 904.3417483635341, "trade_rounds": 7, "average_stock_exposure": 0.8264031322874232, "completed_periods": 77, "uploads": 0}
+{"policy": "runtime_graph_blend10_complete_features", "scenario": "15_sessions_one_round_cancelled", "cumulative_return": 0.0539163040787685, "sharpe_ratio": 7.971993712147191, "maximum_drawdown": 0.016899155535031525, "turnover": 0.009223466591612849, "total_fees": 966.6848805608001, "trade_rounds": 4, "average_stock_exposure": 0.7732022582753664, "completed_periods": 104, "uploads": 0}
+{"policy": "runtime_graph_blend10_complete_features", "scenario": "actual_validation_dates_replay", "cumulative_return": -0.0031243948824402, "sharpe_ratio": -2.349664417807919, "maximum_drawdown": 0.012659706498470938, "turnover": 0.06474337094116299, "total_fees": 905.5026477137876, "trade_rounds": 3, "average_stock_exposure": 0.7502383069061705, "missing_observation_rounds": ["validation-2026-10-08-r2"], "execution_and_return_endpoint_prices": "official", "oct8_drawdown_close": "Twelve Data; organizer equality not verified for all30", "diffolio_macro_2026_refreshed": false, "uploads": 0}
+Traceback (most recent call last):
+  File "/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/evaluate_candidates.py", line 75, in <module>
+    p=argparse.ArgumentParser();p.add_argument('--variant',choices=VARIANTS,required=True);a=p.parse_args();run(a.variant)
+                                                                                                            ^^^^^^^^^^^^^^
+  File "/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/evaluate_candidates.py", line 70, in run
+    for name,v in [('ledger',ledger),('metrics_input',inp),('metrics',metrics),('summary',summary)]: (folder/f'{name}.json').write_text(json.dumps(v,indent=2)+'\n')
+                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+          ^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 202, in encode
+    chunks = list(chunks)
+             ^^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 430, in _iterencode
+    yield from _iterencode_list(o, _current_indent_level)
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 326, in _iterencode_list
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 439, in _iterencode
+    o = _default(o)
+        ^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 180, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type bool is not JSON serializable
+{"policy": "runtime_graph_blend25_complete_features", "scenario": "complete_11_sessions", "cumulative_return": 0.03094927843008, "sharpe_ratio": 8.116099328954693, "maximum_drawdown": 0.01026623024897151, "turnover": 0.011833679616895486, "total_fees": 910.8710330756444, "trade_rounds": 7, "average_stock_exposure": 0.7427186052602585, "completed_periods": 77, "uploads": 0}
+{"policy": "runtime_graph_blend25_complete_features", "scenario": "15_sessions_one_round_cancelled", "cumulative_return": 0.0460488936467004, "sharpe_ratio": 8.998126502784736, "maximum_drawdown": 0.010997695492018338, "turnover": 0.009206772199296144, "total_fees": 968.0557204919246, "trade_rounds": 4, "average_stock_exposure": 0.6236444325592875, "completed_periods": 104, "uploads": 0}
+{"policy": "runtime_graph_blend25_complete_features", "scenario": "actual_validation_dates_replay", "cumulative_return": -0.0031243948824402, "sharpe_ratio": -2.349664417807919, "maximum_drawdown": 0.012659706498470938, "turnover": 0.06474337094116299, "total_fees": 905.5026477137876, "trade_rounds": 3, "average_stock_exposure": 0.7502383069061705, "missing_observation_rounds": ["validation-2026-10-08-r2"], "execution_and_return_endpoint_prices": "official", "oct8_drawdown_close": "Twelve Data; organizer equality not verified for all30", "diffolio_macro_2026_refreshed": false, "uploads": 0}
+Traceback (most recent call last):
+  File "/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/evaluate_candidates.py", line 75, in <module>
+    p=argparse.ArgumentParser();p.add_argument('--variant',choices=VARIANTS,required=True);a=p.parse_args();run(a.variant)
+                                                                                                            ^^^^^^^^^^^^^^
+  File "/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/evaluate_candidates.py", line 70, in run
+    for name,v in [('ledger',ledger),('metrics_input',inp),('metrics',metrics),('summary',summary)]: (folder/f'{name}.json').write_text(json.dumps(v,indent=2)+'\n')
+                                                                                                                                        ^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/__init__.py", line 238, in dumps
+    **kw).encode(obj)
+          ^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 202, in encode
+    chunks = list(chunks)
+             ^^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 430, in _iterencode
+    yield from _iterencode_list(o, _current_indent_level)
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 326, in _iterencode_list
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 406, in _iterencode_dict
+    yield from chunks
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 439, in _iterencode
+    o = _default(o)
+        ^^^^^^^^^^^
+  File "/Users/soobeenkim/Projects/ICAIF2026/.runtime/cpython-3.11.17-macos-aarch64-none/lib/python3.11/json/encoder.py", line 180, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+TypeError: Object of type bool is not JSON serializable

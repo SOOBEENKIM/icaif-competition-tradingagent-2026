@@ -1,0 +1,14 @@
+sandbox_mode = "workspace-write"
+
+# 사용자 계정의 부모 모델·추론 설정과 로그인 방식을 상속합니다.
+# 동시 하위 에이전트 한도이며 주 에이전트는 포함하지 않습니다.
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 3
+
+[sandbox_workspace_write]
+writable_roots = [
+  "/home/ssd-990/soobeenkim/icaif_competition_tradingagent_2026/runs",
+  "/home/ssd-990/soobeenkim/icaif_competition_tradingagent_2026/work",
+]
+network_access = true

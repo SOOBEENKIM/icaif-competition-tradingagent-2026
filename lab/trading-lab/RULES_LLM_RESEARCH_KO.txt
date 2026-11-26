@@ -1,0 +1,46 @@
+공식 규정과 LLM 연구 검토 — 2026-10-11
+
+현재 후보 runtime_partial_add50_conviction_reserve2를 보존했습니다. 이 문서는 연구 설계이며 새로운 학습, 외부 LLM 호출, 실제 주문, 제출을 실행한 결과가 아닙니다. 구조화된 규정·논문·실험 표는 rules-research.json에 있습니다.
+
+핵심 판단
+
+연구용 agent들이 가설을 만들고 구현·수치 재계산·반론·선택을 기록하는 폐루프가 먼저 필요합니다. 매 거래마다 여러 LLM이 토론한다고 성능이 좋아진다는 근거는 아직 없습니다. 현재 LLM gate는 deterministic 숫자 분류와 같은 값이어야 승인됩니다. 810개 sign/asset 조합 오프라인 검사에서 모두 동등했고, 기존 평가 새 LLM 호출은0입니다. 따라서 지금 수익을 LLM 개선 효과로 설명하거나 큰 LLM로 교체하는 것을 우선 과제로 삼을 수 없습니다.
+
+대회 적격성
+
+실제 외부자료의 무료 공개 접근, 해당 deadline 이전 이용 가능성, 라이선스 증명이 필요합니다. TwelveData를 free-tier라고 추정해 허용하지 않습니다. 검증 agent가 187,146개 minute input 모두 historical availability 미증명을 확인했습니다. 주최자 feed와의 동일성도 미검증입니다. 이는 규정 위반 확정이 아니라 입증이 안 된 적격성 blocker입니다. 신규 데이터 기반 학습·뉴스 LLM 실험 전에 실제 상품/endpoint, 무료공개 동일자료 경로, 취득·공개 시각, license·재현 조건을 증명해야 합니다.
+공식 출처: https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/llm_and_external_data.md
+
+제출 inference LLM의 지원 목록과 모델·provider·prompt·settings 공개 요구는 연구용 Codex agent와 구분합니다. Gemini2.5Flash 명칭은 목록에 있지만 실제 gateway backend revision·terms·disclosure는 추가 확인 대상입니다. 모델/프롬프트/추가학습을 거래 중 금지하는 명시적인 freeze 조항은 읽은 docs에서 찾지 못했습니다. 이 사실을 모든 변경 허용으로 확대하지 않습니다. 실험의 내부 사전동결은 일반화 검증을 위한 연구 규칙입니다.
+최종 공개자료 형식: https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/examples/final/disclosures.md
+
+비교 방법
+
+공식 평가는 수익률만이 아니라 CR·Sharpe·MDD·Turnover 각 순위의 평균입니다. 현6.020%는 재사용 개발 replay 수익이며 official rank/미래 성능이 아닙니다. 같은 가격·일정·0.1% 수수료·초기NAV·엔진에서 cash, equal31, 보존후보를 비교하고 최종 action/weights/fees/NAV와 모델별 기여·fallback 이유를 남겨야 합니다. local control 순위는 official 경쟁자 순위와 구분합니다.
+평가 정의: https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/evaluation.md
+거래 제약: https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/rules.md
+
+논문에서 가져올 것
+
+TradingAgents는 근거 보고서와 bull/bear 및 risk 검토 분리를 참고할 수 있습니다. FinMem은 시점별 기억을, FinCon은 개발기간 내 prompt reflection과 수치 optimizer 분리를 참고할 수 있습니다. 최신 QuantHarness는 multiagent의 일관 우위를 보이지 않아 선택적 성공사례 인용을 피해야 합니다. R&D-Agent-Quant의 가설·구현·독립검증·분석·후속 선택 구조가 이번 요청에 가장 가깝습니다. 다섯 논문의 날짜·비용·지표·확인된 숫자·비교 한계는 JSON에 기록했습니다. 논문 수익을 이 대회의 기대수익으로 옮기지 않습니다.
+https://arxiv.org/html/2412.20138v7
+https://arxiv.org/html/2311.13743v2
+https://arxiv.org/html/2407.06567v3
+https://arxiv.org/html/2509.09995v4
+https://arxiv.org/html/2505.15155v2
+
+후속 LLM 실험 설계
+
+1. 현재 deterministic baseline과 기계적 동등성 검사를 보존합니다.
+2. 적격성 증명 후에만 같은 수치 모델·optimizer에서 단일 bounded risk critic을 shadow 비교합니다. 근거ID·시점·schema·범위를 검증하고 abstain/fallback을 남깁니다. 독립 기여를 보려면 현재처럼 deterministic 정답과 완전동일을 강제하는 gate를 유지할 수 없습니다.
+3. critic veto/risk 변경은 holdings·수수료·NAV 경로를 바꾸므로 saved-action 진단으로 alpha를 평가하지 않습니다. 동일 optimizer 전체 closed-loop를 별도 output/cache에서 재실행해야 합니다. 단일 critic의 효과가 있어야 proposer+skeptic을 비교하며, 한 critic 두 샘플과 두 역할 critic을 같은 총 호출/토큰 budget으로 맞춥니다. 뉴스는 무료공개 시점 증명이 있는 고정 snapshot으로만 별도 실험합니다.
+4. model/prompt/settings/data hashes와 비용·기간·평가지표를 실험 전에 동결합니다. 개발 결과는 피드백할 수 있지만 holdout으로 prompt/persona/parameter를 바꾸지 않습니다. 과거 API LLM의 사전학습 미래정보와 exact version 미확보 위험은 별도 한계로 남깁니다.
+5. 같은 네 지표뿐 아니라 승인후 실제 weights 변화율, fees/NAV경로, turnover, latency, deadline 성공, timeout, fallback/abstain, API비용과 Pareto를 확인합니다. 효과 없는 토론을 반복하지 않고 가설을 reject합니다.
+
+실제 상호검토
+
+전략 연구 agent에게 허용자료·변경조항 불확실성·연구/inference 구분을 전달했고, 데이터 blocker와 LLM 우선순위 반영 회신을 받았습니다. 검증 agent의 fixed-action fee 실험 제안에 기본비용 NAV 재현·source/actionhash·MDD관측·진단 label 조건을 제시했고, 원본 NAV 완전동일과 데이터 시점 증명 부족 회신을 받았습니다. 마지막 LLM ablation 설계에 양쪽의 검토 회신을 받았고, critic은 전체 closed-loop를 재실행해야 한다는 반론과 두 역할 비교의 호출/토큰 budget을 맞춰야 한다는 반론을 채택했습니다. 이벤트는 실제 교환의 요약이며 가상 대화를 만들지 않았습니다.
+
+불확실성
+
+원격 main의 본문을 확인했으나 commit SHA pin은 완료하지 않았습니다. 대회 웹 페이지는 동적 shell만 읽혔으므로 읽지 못한 새 공지를 추정하지 않습니다. 로컬 docs hashes는 JSON에 보존했고 의미상 대조했습니다. 최종 제출 전에 규정 revision과 데이터·LLM disclosure를 재확인해야 합니다.

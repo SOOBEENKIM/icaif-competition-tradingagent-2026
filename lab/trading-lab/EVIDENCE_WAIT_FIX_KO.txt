@@ -1,0 +1,47 @@
+근거 부족 대기 오류 수정 — 2026-10-11
+
+대상: /home/ssd-990/soobeenkim/icaif_competition_tradingagent_2026
+
+원인과 수정
+기존 감독기는 독립 검증을 통과한 decision.requested_supervisor_state를 실행 제어에 반영하지 않았다. 반복6의 요청은 근거 부족 대기였으나300초 뒤 다시 새 parent/하위 agent 검토를 예약했다.
+수정본은 검증 완료·원본 보존 통과·잔여GPU 없음·계약PASS/RESEARCH_ONLY/BLOCKED의 대기 요청을 service/evidence-gate.json에 영구 저장한다. 재시작 때 뒤에 실패/미검증 결과가 있어도 마지막 검증된 대기 요청을 복구한다. 기존 추적 PID는 종료 확인 없이 지우지 않는다. 대기 중에는60초마다 지정 파일만 확인하며 Codex 로그인 검사·parent/하위 agent·GPU 작업을 생성하지 않는다. 서비스 자체와 대시보드는 켜져 있다.
+
+새 근거 게시와 재개
+단순 상태/log 변화나 파일 시간·이름·bundleID·설명 변경으로 재개하지 않는다. 아래 지정 폴더에 실제 새 연구 자료와 요청 JSON을 게시해야 한다.
+lab/trading-lab/research-evidence/artifacts/ — UTF8 .txt/.json/.csv 연구 근거(파일1MiB,묶음2MiB 이하)
+lab/trading-lab/research-evidence/requests/ — 아래 스키마를 갖는 요청 .json(최대64개,요청32KiB 이하)
+루트 밖·절대/.. 경로·symlink·FIFO·운영state/log/code·인증 자료는 근거 입력으로 허용하지 않는다. 종류는 literature/rules/training_analysis/data_provenance이고 훈련 구간 또는 공개 연구 자료에 한정한다. 닫힌2025 성과·새 정책추론 결과를 게시하여 시험 제한을 우회하지 않는다.
+
+요청 형식 (예시이며 실제로 게시된 근거가 아님)
+{
+  "schema_version": 1,
+  "evidence_id": "training-signal-evidence-001",
+  "reason": "이전 실패에서 없었던 독립 훈련 근거가 무엇이며 가설을 어떻게 바꾸는지20자 이상으로 설명",
+  "scope": "training_only_or_public_research",
+  "paid_api_krw": 0,
+  "closed_test_periods": ["2025"],
+  "artifacts": [{
+    "path": "lab/trading-lab/research-evidence/artifacts/training-signal-evidence-001.txt",
+    "sha256": "실제 파일 내용의64자리SHA256으로 대체",
+    "kind": "training_analysis"
+  }]
+}
+자료를 먼저 저장하고 실제SHA를 계산한 뒤 요청JSON을 같은 폴더의 임시파일에서 원자적으로 rename하여 게시한다. 원격 통합 연구 채팅에서도 사용자 승인 범위 안에서 새 공개 문헌·훈련 근거를 확인한 후 이 형식으로 게시할 수 있다. 이 수정은 웹/자료를 별도로 무한 검색하는 서비스를 만들지 않는다.
+
+대기 진입 당시 이미 유효하게 게시된 자료는 기준 내용SHA로 저장한다. 새 내용SHA를 검산하고 기존 보존/API0/잔여작업 가드를 통과한 뒤, 실행 전에 소비/예약을 fsync한다. 같은 내용의 파일명이나 요청만 바꾸어 재사용할 수 없다. 새 근거 한 묶음은 검토·실험 반복 한 번만 허용하고 끝나면 다시 대기한다. 새 자료가 실제 과학적 원인 근거인지 세 역할이 먼저 검토하며 불충분하면 새 GPU 실행 없이 대기로 돌아간다. 예약 후 오류/중단도 같은 근거로 자동 재시도하지 않는다. 추가 근거가 들어오면 다시 검산해 다음 반복 하나를 허용한다.
+
+확인할 기록
+service/state.json: status=근거 부족 대기, next_cycle_at=null, evidence_wait의 이유/입력 오류/폴링 시각
+service/evidence-gate.json: 기준/소비 내용SHA·처리한 반복ID·예약 기록(감독기 소유)
+service/iterations/<id>/evidence-release.json: 어떤 새 근거로 이 반복을 재개했는지
+service/iterations/<id>/launch.json: 실행과 근거의 연결
+service/results.jsonl: 기존 결과/실패를 보존한 누적 원장
+
+검증
+격리된 합성 회귀검증21개: 최초/재시작 대기, 뒤의 실패가 대기 복구를 가리지 않음, 대기중 subprocess0 및 PID보존, 새근거 단발재개, 재시작/동일내용 재사용 차단, 과거요청으로source가롤백되지않음, 해시 변경/불일치, 운영 경로/탈출/부모와파일symlink/FIFO/크기/비밀패턴/API/시험범위 거부. 합성 테스트는 실제 대회 실험이나 성능 개선의 증거가 아니다.
+독립 검토에서 PID 삭제와 실패 뒤 대기 복구 누락을 지적받아 수정했고 재검사로 통과를 확인했다.
+
+운영 적용
+실험 종료·활성CodexPID없음 상태에서 연구 서비스만 중지하여 적용한다. 기존 control.json·모델·원자료·후보·실험 원장은 덮어쓰지 않는다. 원격 Linux 환경에서도 같은 격리 회귀검증을 수행하고 실제1676파일 보존SHA·API0/자동승격false·서비스 상태·새반복이 생기지 않는지 확인한다. 새 근거 없이 실제 연구/GPU 실험을 검증 목적으로 생성하지 않는다.
+
+실제 배포·관측 결과는 remote-verification/evidence-wait-fix-verification.json을 참조한다. 과거 operational-patch-verification.json은 수정 이전 파일18개의 역사적 검증이며 현재 코드 해시는 이번 수정 검증으로 확인한다.

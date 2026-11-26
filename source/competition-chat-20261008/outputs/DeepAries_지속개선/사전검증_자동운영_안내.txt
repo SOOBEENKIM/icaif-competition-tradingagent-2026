@@ -1,0 +1,56 @@
+사전검증만 자동 운영합니다. 본대회·등록·최종자료 전송 경로는 차단했습니다.
+
+현재 폴더가 기존 agent라면 다음 명령을 실행합니다.
+
+/usr/bin/caffeinate -i /Users/soobeenkim/Projects/ICAIF2026/.venv-generative-v4/bin/python ../사전검증_자동운영.py --upload --remaining-credits 600
+
+1. Homepage personal API token: 대회 홈페이지 개인 Codabench API 토큰을 숨김 입력합니다.
+2. 서버 승인·1라운드 EXECUTED·현재 계좌를 조회합니다. 실패하면 시작하지 않습니다.
+3. Twelve Data API key: Twelve Data 키를 숨김 입력합니다. 키는 저장하지 않습니다.
+4. VALIDATION_AUTOMATION_RUNNING이 출력되면 반복 운영이 시작된 것입니다.
+
+600은 이 운영 파일 전체의 보수적인 수집 예산입니다. 남은 실제 credits가
+600보다 적으면 --remaining-credits 값을 실제 잔여량 이하로 조정하세요.
+수집 실패도 30개 요청 예산을 예약하므로 실제 공급자 사용량보다 높게 집계될 수 있습니다.
+별도 수집기와 같은 키로 동시에 대량 조회하지 마세요.
+
+기존 agent의 Python 코드, model.pt, model_config.json과 1라운드 상태를 유지합니다.
+manual_private/validation/agent_state.json, 기존 credentials와 checkpoint를 이어 사용합니다.
+재학습하지 않습니다. 실제 계좌와 새 데이터로 비중을 추론합니다.
+
+정상 운영 흐름:
+- 서버의 현재 사전검증 일정 확인
+- 첫 라운드는 마감 30분 전, 나머지 라운드는 마감 15분 전부터 준비
+- 다음 거래일에는 직전 거래일의 일봉을 먼저 자동 갱신
+- 30종목 분봉을 8.5초 간격으로 수집하고 기존 모델로 판단
+- HOLD_NO_UPLOAD: 모델 판단으로 기존 보유 유지, 업로드하지 않음
+- NATIVE_CLIENT_RESULT: 공식 제출 클라이언트가 처리한 결과. EXECUTED와 구분
+- OFFICIAL_EXECUTION_CHECK: 후속 서버 체결 상태 확인
+- OFFICIAL_ACCOUNT_AFTER_EXECUTION: 체결 후 현금·NAV·보유 종목 수
+- 사전검증의 서버상 마지막 마감 평가 시각 이후 제출 루프 종료
+
+코드 작성 시점은 2026-10-08 한국시간 23시대입니다.
+2라운드의 23:25 마감은 이미 지나갔으므로 소급 제출하지 않습니다.
+3라운드는 23:40에 열리고 10월 9일 00:25에 마감, 00:30 체결 예정입니다.
+정상 일정이면 3라운드 입력 수집 시작은 00:10입니다.
+실제 운영에는 주최 서버가 반환하는 일정과 취소 상태를 사용합니다.
+HOLD일 수도 있으므로 모든 라운드에 반드시 거래가 생기지는 않습니다.
+
+연결 오류는 재조회하지만 불확실한 POST는 새 제출로 재시도하지 않습니다.
+STOPPED_AMBIGUOUS_UPLOAD이면 기존 checkpoint를 유지하고 결과를 확인해야 합니다.
+입력 오류·예산 소진·사용자 중단 시에도 계좌는 자동 청산하지 않습니다.
+Mac 덮개와 터미널을 열어두세요. caffeinate는 유휴 잠자기를 방지합니다.
+전원 종료·덮개 닫기·프로그램 오류까지 방지하는 서비스는 아닙니다.
+중단 후에는 같은 명령과 같은 개인 토큰으로 재개합니다.
+
+다른 터미널에서, 네트워크·키 입력 없이 저장된 운영 상태만 확인:
+/Users/soobeenkim/Projects/ICAIF2026/.venv-generative-v4/bin/python ../사전검증_자동운영.py --status
+
+운영 파일이 공식 checkpoint를 잠시 점유하므로 수집·제출 중에 기존
+제출상태_확인.py를 동시에 실행하면 잠금 오류가 날 수 있습니다.
+위 --status는 checkpoint 잠금을 사용하지 않습니다.
+
+검증: 원 모델/상태 동일성, 마감·취소·중복·HOLD·실계좌 변경 방지·
+Validation 전용 전송·예산 복원 등을 오프라인 검사했습니다.
+실제 서버 자동 제출·새 분봉 수집은 사용자 숨김 입력으로 시작하기 전에는
+수행하지 않았습니다. 작성 완료를 운영 시작/체결 완료로 표현하지 않습니다.

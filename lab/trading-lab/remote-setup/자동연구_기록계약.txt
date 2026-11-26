@@ -1,0 +1,66 @@
+자동 연구 기록 계약 · 버전1
+
+이 문서와 cycle-contract.schema.json 및 remote-service/contracts.py가 동일한 계약을 정의한다.
+위치: 원격 project/lab/trading-lab/service/iterations/<id>
+공통 status: executed/research_only/blocked/failed/partial. 네 파일의 ID·상태는 일치한다.
+주 에이전트만 canonical 네 파일을 기록하고 감독기가 종료 후 실제 파일을 검증한다.
+
+hypothesis.json 필수 필드
+iteration_id, status, created_at, hypothesis, failure_evidence, changed_component, development_period, closed_test_periods, control_set, seeds, budget
+
+implementation.json 필수 필드
+iteration_id, status, hypothesis_sha256, command_argv, changed_files, input_artifacts, actual_execution, fit_cutoffs, code_bundle
+
+review.json 필수 필드
+iteration_id, status, actual_agent_ids, delegations, replies, peer_exchanges, rules_review, validation_review, checks, metrics, unresolved_findings
+
+decision.json 필수 필드
+iteration_id, status, decided_at, verdict, contract_hashes, result_artifacts, selection_scope, candidate_status, next_action, stagnation_count, test_exposure, constraints, original_guard, reason, improved
+
+artifact: {path,sha256}. 경로는 원격 root 이하 실제 파일이며 symlink 밖 경로는 금지한다.
+native 증거: {line,item_id,line_sha256}. path는 이번 codex-events.jsonl로 고정하며 생략한다.
+line은1부터 시작한다. line_sha256은 원본 행 UTF8 바이트의 SHA256으로 마지막 newline을 제외한다.
+전체 로그는 append 중이므로 증거에 전체 로그 SHA를 쓰지 않는다. 감독기 종료 후 전체 SHA를 별도 보고한다.
+
+역할: model_strategy/rules_reviewer/validation_reviewer. 최초 native spawn_agent/send_input 프롬프트에 정확한 역할 marker를 쓴다.
+실제 native item.completed/collab_tool_call 및 완료 회신을 검산한다. 부모 relay는 원 회신 문장이 실제 send_input.prompt에 있어야 한다.
+세 역할 양방향6방향 교환과 전달 이후 실제 최종 회신을 확인한다. 이름·설명·자체 작성 로그는 증거가 아니다.
+도구가 안 나오면 UNVERIFIED로 기록한다. blocked는 미실행 ID 빈 객체·교환 빈 배열을 정확히 허용한다.
+
+실행: launch_job.py만 이용한다. actual_execution은 스키마의 kind/argv/device/시간/exit/log/results/ledger/model/native command 증거다.
+executed 결과 status=COMPLETED, evaluation_split=validation, test_evaluations=0, selection_used_test=false, paid_api_krw=0이다.
+실제 CUDA 장치와 결과·원장·모델의 실제 SHA를 확인한다. 등록 seed 전체 결과가 없으면 partial이다.
+metrics는 period=2024, fee=.001, unit=fraction과 네 지표 values를 기록하고 실제 results 및 독립 audit verified_metrics와 맞춘다.
+checks의5필수PASS: independent_accounting/period_alignment/metric_recalculation/input_cutoffs/preservation.
+각 evidence 감사는 같은 run/job·statusPASS·input_sha256.results.json/ledger.json을 실제 실행 artifact와 맞춘다.
+blocked/research_only는 actual_execution=null, metrics=null, 구체적인 reason이다.
+
+decision.verdict=accept/reject/hold/rediagnose; candidate_status=research_candidate/tradeoff_candidate/rejected/undetermined.
+selection_scope=development_diagnostic; contract_hashes는 나머지3파일 실제SHA, result_artifacts는 실제 결과·원장이다.
+constraints는 paid0/자동승격false/공식주문false/validation/long_only/stock_cap.30/fee.001이다.
+test_exposure는 closed_periods=[2025],new_evaluations0,used_for_selectionfalse,prior_exposure_preservedtrue이다.
+original_guard.manifest는 migration/preservation-guard.json이며 전후 실제 관측bool을 기록한다.
+
+검증기 반환: PASS는 실제 실행 계약 통과이지 성능 승리가 아니다. RESEARCH_ONLY는 실험 없이 실제 연구 교환을 완료했다.
+BLOCKED는 차단 기록, FAILED/PARTIAL은 실패·부분완료, INVALID는 계약/파일불일치, UNVERIFIED는 실제 로그증거 부족이다.
+검증기는 파일을 수정하거나 실행하지 않는다. 감독기는 캡처 로그와 보존 기준 manifest의 무단수정을 보호한다.
+
+원장은 service/results.jsonl·events.jsonl이며 모든 실패·기각·시간초과도 누적한다. 수치는 미확인null이다.
+state는 감독기 소유다. 상태 병합·backoff·정체·시험노출을 영구 보존하고 agent가 병렬로 덮어쓰지 않는다.
+원장 수동 기록과 감독기 결과는 type/iteration_id를 구분하며 단일 작성 잠금을 쓴다.
+
+공식 native 로그 구조 근거: https://raw.githubusercontent.com/openai/codex/rust-v0.154.0/codex-rs/exec/src/exec_events.rs
+
+improved는 bool이며 고정 equal31 네 지표 Pareto 우위일 때만 true다. 일부 지표만 개선되거나 미실행이면 false다. 감독기 정체 카운터와 연결되며 공식 점수는 아니다.
+
+code_bundle은 미실행 null 또는 {directory,code_hashes,approved_change}다. 실행이면 이번 iteration/code 절대 경로와 실제 파일 해시·변경·대조를 기록한다.
+GPU wrapper의 --code-dir와 같아야 하며 common_daily_replay.py/origin-snapshot.json은 기본 remote-runtime byte/SHA와 같아야 한다.
+새 모델·전략·학습 목적·하이퍼파라미터 비교를 별도 bundle에서 실험한다. 같은 bundle audit.py를 사용하고 실제 결과와 감사 code_sha256을 승인 코드 해시와 대조한다.
+
+persisted backend: review.evidence_backend=persisted_rollout. 실제 canonical ID를 쓰며 delegations/replies={}가 가능하다.
+감독기의 agent-telemetry.jsonl에서 source/profile/실제call-output/nativefinal/currentwindow/direct6edges/lastinbound이후final을 독립 검산한다.
+암호화본문은 전달 검산과 별개다. peer_exchanges.content_verified=false를 기록한다. stdout 자기보고는 성공 증거가 아니다.
+
+현재 반복은 새 parent·launch 이후 세 새 spawn만 허용한다. 이전 child followup만으로 위임 증명하지 않는다.
+최종 native 역할 JSON: {cycle_id,role,status:"completed",reviewed_hypothesis_sha256,summary,findings}.
+현재 hypothesis actualSHA와 바인딩한다. 파일 변경시새SHA와새final이 필요하며 secret_suspected는내용검증불가/final바인딩금지다.

@@ -1,0 +1,26 @@
+Subject: Validation Round 1 SELECTED but WAITING_FOR_PRICE after scheduled execution — submission 1411
+
+Hello competition organizers,
+
+Could you check selection and execution of my original decision submission 1411 for validation-2026-10-08-r1?
+
+The decision was uploaded on 2026-10-08 at 12:35:03 UTC (21:35:03 KST), before the 13:10 UTC deadline (22:10 KST). Its validation_status is VALID, there are no validation errors, and the uploaded file hash matches my local decision.json.
+
+The scheduled execution was 13:30 UTC (09:30 EDT / 22:30 KST). Queries after that time still return:
+- Latest round selection_status: SELECTED (the original receipt still reports PENDING)
+- execution_status: null
+- Latest round.status: WAITING_FOR_PRICE (previously SCHEDULED)
+- execution: null
+- trades: []
+- snapshot: null
+- Validation cash and reported NAV: USD 1,000,000
+- Nonzero holdings: 0
+
+The submitted target weights are NVDA 0.30 and LLY 0.30, with all other stock weights zero and 0.40 unallocated cash. This was a TRADE decision, not a HOLD decision. I have not resubmitted the round or changed the original file.
+
+Please confirm whether this is a known backend processing delay, what execution-price data is still pending and when the selected original submission will be executed, and the execution time/price that will be used if recovery is needed. Please also advise whether later validation rounds should proceed while Round 1 remains WAITING_FOR_PRICE.
+
+I can provide the original receipt and read-only round/account evidence without sharing any tokens. Thank you.
+
+---
+문의 시 위 영문을 복사해 사용. 파일 첨부는 제출1411_미체결_증거.json만 사용 가능. decision.json·team_credentials.json·private 폴더는 인증 토큰을 포함할 수 있으므로 첨부하지 않음. 이 초안은 저장만 했으며 주최 측에 보내지 않았음.

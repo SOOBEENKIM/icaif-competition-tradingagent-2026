@@ -1,0 +1,1820 @@
+
+===== models.py SHA256 89c33e2d3347ca5253c36bc5451c1c5e9b2932e82d3ae488dab36978b0c96313 =====
+"""Equation-based core implementations. Unspecified choices are explicitly registered."""
+import math,numpy as np,torch
+from torch import nn
+from torch.nn import functional as F
+
+def timestep(t,width=32):
+ f=torch.exp(-math.log(10000)*torch.arange(width//2,device=t.device)/(width//2-1));a=t[:,None]*f[None];return torch.cat([a.sin(),a.cos()],dim=-1)
+class Diffolio(nn.Module):
+ def __init__(self):
+  super().__init__();self.query=nn.Linear(33,128);self.asset=nn.Linear(11,128);self.system=nn.Linear(63,128)
+  self.cq=nn.Linear(128,128);self.ck=nn.Linear(128,128);self.cv=nn.Linear(128,128);self.co=nn.Linear(128,128)
+  self.sq=nn.Linear(128,128);self.sk=nn.Linear(128,128);self.sv=nn.Linear(128,128);self.so=nn.Linear(128,128)
+  self.cn=nn.LayerNorm(128);self.sn=nn.LayerNorm(128);self.cf=nn.Sequential(nn.Linear(128,512),nn.GELU(),nn.Linear(512,128));self.sf=nn.Sequential(nn.Linear(128,512),nn.GELU(),nn.Linear(512,128));self.decode=nn.Linear(128,1)
+ def context(self,asset,macro):
+  # B,M,N,F -> B,N,H,M,Dh, shared asset-level layers.
+  b,m,n,f=asset.shape;z=self.asset(asset.permute(0,2,1,3));k=self.ck(z).reshape(b,n,m,4,32).permute(0,1,3,2,4);v=self.cv(z).reshape(b,n,m,4,32).permute(0,1,3,2,4);sys=self.system(macro.permute(0,2,1));return k,v,sys
+ def forward(self,x,t,asset=None,macro=None,context=None):
+  b,n=x.shape;k,v,sys=context if context is not None else self.context(asset,macro);e=timestep(t)[:,None].expand(b,n,32);q=self.query(torch.cat([x[:,:,None],e],dim=-1));q=self.cq(q).reshape(b,n,4,1,32)
+  k=k.expand(b,-1,-1,-1,-1).contiguous();v=v.expand(b,-1,-1,-1,-1).contiguous()
+  att=F.scaled_dot_product_attention(q,k,v).squeeze(-2).reshape(b,n,128);a=self.co(att);h=a+self.cf(self.cn(a));z=torch.cat([h,sys.expand(b,-1,-1)],dim=1);tokens=z.shape[1]
+  Q=self.sq(z).reshape(b,tokens,4,32).transpose(1,2);K=self.sk(z).reshape(b,tokens,4,32).transpose(1,2);V=self.sv(z).reshape(b,tokens,4,32).transpose(1,2);A=torch.softmax(Q@K.transpose(-1,-2)/math.sqrt(32),dim=-1);s=self.so((A@V).transpose(1,2).reshape(b,tokens,128));h2=s+self.sf(self.sn(s));return self.decode(h2[:,:n]).squeeze(-1),A.mean(dim=1)[:,:n,:n]
+class ResBlock(nn.Module):
+ def __init__(self,cin,cout):
+  super().__init__();self.c1=nn.Conv1d(cin,cout,3,padding=1);self.c2=nn.Conv1d(cout,cout,3,padding=1);self.n1=nn.GroupNorm(4,cout);self.n2=nn.GroupNorm(4,cout);self.cond=nn.Linear(64,cout);self.skip=nn.Conv1d(cin,cout,1) if cin!=cout else nn.Identity()
+ def forward(self,x,c):
+  h=F.silu(self.n1(self.c1(x)))+self.cond(c)[:,:,None];return self.skip(x)+self.c2(F.silu(self.n2(h)))
+class ConditionalUNet(nn.Module):
+ def __init__(self):
+  super().__init__();self.condition=nn.Linear(32,64);self.time=nn.Linear(32,64);self.initial=nn.Conv1d(1,32,3,padding=1);self.down1=ResBlock(32,32);self.down2=ResBlock(32,64);self.mid=ResBlock(64,64);self.up=ResBlock(96,32);self.output=nn.Conv1d(32,1,3,padding=1)
+ def forward(self,x,t,c):
+  cc=F.silu(self.condition(c)+self.time(timestep(t)));h=self.down1(self.initial(x[:,None]),cc);low=self.down2(F.avg_pool1d(h,2),cc);low=self.mid(low,cc);up=F.interpolate(low,size=20,mode='linear',align_corners=False);return self.output(self.up(torch.cat([h,up],dim=1),cc)).squeeze(1)
+class STABLE(nn.Module):
+ def __init__(self):
+  super().__init__();self.macro=nn.Linear(10,16);self.corporate=nn.Linear(12,16);self.unet=ConditionalUNet();self.gate=nn.Linear(32,1)
+ def context(self,m,c):
+  b,n,_=c.shape;hm=self.macro(m)[:,None].expand(b,n,16);hc=self.corporate(c);full=torch.cat([hm,hc],dim=-1);shared=torch.cat([hm,torch.zeros_like(hc)],dim=-1);g=2*torch.sigmoid(self.gate(full));return full,shared,g
+ def forward(self,x,t,macro=None,corp=None,context=None):
+  # B,20,30. Each stock has per-stock UNet, two evaluations with sharedparameters.
+  b,l,n=x.shape;full,shared,g=context if context is not None else self.context(macro,corp);full=full.expand(b,-1,-1);shared=shared.expand(b,-1,-1);g=g.expand(b,-1,-1)
+  xx=x.permute(0,2,1).reshape(b*n,l);tt=t[:,None].expand(b,n).reshape(-1);bothx=torch.cat([xx,xx]);botht=torch.cat([tt,tt]);bothc=torch.cat([shared.reshape(b*n,32),full.reshape(b*n,32)]);a,f=self.unet(bothx,botht,bothc).chunk(2);eps=a+g.reshape(b*n,1)*(f-a);return eps.reshape(b,n,l).permute(0,2,1),g
+
+def schedule(model,device):return torch.cumprod(1-torch.linspace(1e-4,.02,1000 if model=='D' else 200,device=device),dim=0)
+@torch.inference_mode()
+def sample(model,name,ctx,seed,device):
+ torch.manual_seed(int(seed));k=100 if name=='D' else 50;shape=(k,30) if name=='D' else (k,20,30);x=torch.randn(shape,device=device);ab=schedule(name,device);ts=np.unique(np.linspace(len(ab)-1,0,50 if name=='D' else 30).astype(int))[::-1];model.eval()
+ context=model.context(*ctx)
+ for pos,t in enumerate(ts):
+  eps,_=model(x,torch.full((k,),int(t),device=device),context=context);clean=(x-(1-ab[t]).sqrt()*eps)/ab[t].sqrt()
+  x=clean if pos==len(ts)-1 else ab[ts[pos+1]].sqrt()*clean+(1-ab[ts[pos+1]]).sqrt()*eps
+ return x.cpu().numpy()
+
+===== train.py SHA256 16a74ee0d7428d2cbe651cc14cd5175cdb6c928cbddf221620b24d89dd64a056 =====
+"""Registered bounded fits. No evaluation profitability or2025labels used for trainingselection."""
+import sys,time,json,math,argparse,os
+import numpy as np,torch
+from sklearn.covariance import ledoit_wolf
+from common import H,write,sha,Budget,Heavy,now
+from models import Diffolio,STABLE,schedule,sample
+
+def tensors(name,z,mask,device):
+ if name=='D':
+  a=z['asset'];m=z['market'];mu=a[mask].mean(axis=(0,1,2));sd=a[mask].std(axis=(0,1,2));sd[sd<1e-6]=1.;mm=m[mask].mean(axis=(0,1));ms=m[mask].std(axis=(0,1));ms[ms<1e-6]=1.;A=(a-mu)/sd;M=(m-mm)/ms;scale={'asset_mean':mu.tolist(),'asset_std':sd.tolist(),'macro_mean':mm.tolist(),'macro_std':ms.tolist()};return [torch.from_numpy(A).to(device),torch.from_numpy(M).to(device)],scale
+ else:
+  m=z['stable_macro'];c=z['stable_corporate'];mm=m[mask].mean(axis=0);ms=m[mask].std(axis=0);ms[ms<1e-6]=1.;cm=c[mask].mean(axis=(0,1));cs=c[mask].std(axis=(0,1));cs[cs<1e-6]=1.;scale={'macro_mean':mm.tolist(),'macro_std':ms.tolist(),'corp_mean':cm.tolist(),'corp_std':cs.tolist()};return [torch.from_numpy((m-mm)/ms).to(device),torch.from_numpy((c-cm)/cs).to(device)],scale
+
+def fit(name,seed,year,updates=None):
+ assert name in ['D','S'] and seed in [20261004,20261005] and year in [2023,2024] and updates is None,'Unregisteredfitconfiguration'
+ budget=Budget();tag=f'{name}_{seed}_train{year}';folder=H/'fits'/tag
+ if folder.exists():raise FileExistsError('Neverblindresume '+str(folder))
+ start=time.monotonic();budget.use('fits',1,tag);folder.mkdir(parents=True)
+ cfg=json.loads((H/'training_config.json').read_text());feature_source=H/cfg.get(name+'_feature_source','features.npz');z=np.load(feature_source);yfile=np.load(H/'labels.npz');days=z['days'];horizon=1 if name=='D' else 20;end=np.concatenate([days[horizon:],np.repeat('9999-12-31',horizon)]);Y=yfile['target1' if name=='D' else 'path'];mask=(days>='2021-01-01')&(days<=f'{year}-12-31')&(end<=f'{year}-12-31')&z['valid']&np.isfinite(Y).all(axis=tuple(range(1,Y.ndim)))
+ device=torch.device('mps' if torch.backends.mps.is_available() else 'cpu');torch.set_num_threads(4);torch.manual_seed(seed);rng=np.random.default_rng(seed);model=(Diffolio() if name=='D' else STABLE()).to(device)
+ C,sc=tensors(name,z,mask,device);ids=np.flatnonzero(mask);targetmu=Y[mask].mean(axis=0 if name=='D' else (0,1));targetsd=Y[mask].std(axis=0 if name=='D' else (0,1));targetsd[targetsd<1e-6]=1.;YY=torch.tensor((Y-targetmu)/targetsd,dtype=torch.float32,device=device)
+ sc.update(target_mean=targetmu.tolist(),target_std=targetsd.tolist(),max_label_end=str(end[mask][-1]),train_rows=len(ids),feature_fit_maxdate=str(days[mask][-1]),target_scaling='Explicit ICAIF research adaptation, notpaperassertion')
+ corr=None
+ if name=='D':
+  traincov=np.cov(z['history'][mask][:,-1].T,ddof=1);corr=[]
+  for hist in z['history'][:,-63:]:
+   _,delta=ledoit_wolf(hist);cov=(1-delta)*np.cov(hist.T,ddof=1)+delta*traincov;sd=np.sqrt(np.diag(cov));corr.append(cov/np.outer(sd,sd))
+  corr=torch.tensor(np.asarray(corr),dtype=torch.float32,device=device);sc['covariance_target']='LedoitWolf estimateddelta, customtraincov target; intensityformula approximation explicitlynotoriginalsource';sc['traincov']=traincov.tolist()
+ cfg=json.loads((H/'training_config.json').read_text());nsteps=int(updates or (cfg['D_updates'] if name=='D' else math.ceil(len(ids)/cfg['batch'])*cfg['S_epochs']));batch=cfg['batch'];ab=schedule(name,device);opt=torch.optim.AdamW(model.parameters(),lr=1e-4,weight_decay=.01 if name=='D' else 0);initial={k:v.detach().cpu().clone() for k,v in model.state_dict().items()};log=[];write(f'fits/{tag}/started.json',{'utc':now().isoformat(),'pid':os.getpid(),'name':name,'seed':seed,'year':year,'rows':len(ids),'max_label_end':sc['max_label_end'],'steps':nsteps,'batch':batch,'device':str(device),'source_hashes':{'features':sha(feature_source),'labels':sha(H/'labels.npz'),'models':sha(H/'models.py'),'train':sha(__file__),'config':sha(H/'training_config.json')}})
+ with Heavy():
+  try:
+   model.train()
+   for step in range(nsteps):
+    if step%25==0:budget.check_time(extra_seconds=time.monotonic()-start)
+    if time.monotonic()-start>=7140:raise TimeoutError('FIT120MIN')
+    if now().isoformat()>='2026-10-07T09:00:00+00:00':raise TimeoutError('CALENDAR_DEADLINE')
+    ii=rng.choice(ids,size=batch,replace=True);x0=YY[ii];t=torch.randint(0,len(ab),(batch,),device=device);eps=torch.randn_like(x0);a=ab[t].reshape((-1,)+(1,)*(x0.ndim-1));xt=a.sqrt()*x0+(1-a).sqrt()*eps
+    pred,att=model(xt,t,*[c[ii] for c in C]);noise=(pred-eps).square().mean();reg=-torch.nn.functional.cosine_similarity(att,corr[ii],dim=-1).mean() if name=='D' else sum(p.square().sum() for p in model.parameters());loss=noise+(.05 if name=='D' else .001)*reg
+    opt.zero_grad(set_to_none=True);loss.backward();norm=torch.nn.utils.clip_grad_norm_(model.parameters(),1.0);lr=1e-4*min(1.,(step+1)/min(1000,nsteps//10))*max(0.,.5*(1+math.cos(math.pi*max(0,step-1000)/max(1,nsteps-1000))))
+    for pg in opt.param_groups:pg['lr']=lr
+    if not torch.isfinite(loss) or not torch.isfinite(norm):raise FloatingPointError('Nonfinitefit')
+    opt.step()
+    if (step+1)%(5000 if name=='D' else 500)==0:
+     # Durability only: unchanged optimizer updates, data, model and scientific selection.
+     recovery=folder/'recovery_checkpoint.pt';tmp=folder/'recovery_checkpoint.pt.tmp'
+     torch.save({'name':name,'seed':seed,'train_year':year,'step':step+1,'model':{k:v.detach().cpu() for k,v in model.state_dict().items()},'optimizer':opt.state_dict(),'numpy_rng':rng.bit_generator.state,'torch_rng':torch.get_rng_state(),'mps_rng':torch.mps.get_rng_state() if device.type=='mps' else None,'scale':sc,'config':cfg,'source_hashes':json.loads((folder/'started.json').read_text())['source_hashes']},tmp);tmp.replace(recovery)
+     write(f'fits/{tag}/recovery_checkpoint.json',{'step':step+1,'sha256':sha(recovery),'utc':now().isoformat(),'purpose':'durability only; no evaluation-driven selection'})
+    if step%100==0 or step==nsteps-1:
+     log.append({'step':step+1,'noise_mse':float(noise.detach().cpu()),'regularizer':float(reg.detach().cpu()),'total_loss':float(loss.detach().cpu()),'gradient_norm':float(norm.detach().cpu()),'lr':lr,'seconds':time.monotonic()-start});write(f'fits/{tag}/training_log.json',log)
+   budget.check_time(extra_seconds=time.monotonic()-start)
+   change=sum(float((v.cpu()-initial[k]).square().sum()) for k,v in model.state_dict().items());torch.save({'name':name,'seed':seed,'train_year':year,'model':{k:v.cpu() for k,v in model.state_dict().items()},'scale':sc,'config':cfg},folder/'checkpoint.pt');write(f'fits/{tag}/completed.json',{'steps':nsteps,'effective_epochs':nsteps*batch/len(ids),'parameter_change_l2':math.sqrt(change),'parameter_count':sum(p.numel() for p in model.parameters()),'seconds':time.monotonic()-start,'checkpoint_sha256':sha(folder/'checkpoint.pt'),'scaler':sc,'device':str(device),'status':'COMPLETE'});print(tag,'COMPLETE',nsteps,'seconds',time.monotonic()-start,flush=True)
+  except BaseException as exc:
+   torch.save({'model':{k:v.cpu() for k,v in model.state_dict().items()},'step':step if 'step' in locals() else 0},folder/'failed_checkpoint.pt');write(f'fits/{tag}/failure.json',{'error':repr(exc),'seconds':time.monotonic()-start});raise
+  finally:budget.duration('fit_time',time.monotonic()-start,tag)
+
+if __name__=='__main__':
+ p=argparse.ArgumentParser();p.add_argument('model',choices=['D','S']);p.add_argument('seed',type=int);p.add_argument('year',type=int);args=p.parse_args();fit(args.model,args.seed,args.year)
+
+===== prepare_data.py SHA256 472101d94fa8cf2bec18d0fa01ded18188d96f8b9f0d65d6fd9e19adc5dfd365 =====
+"""Causal daily features; forecasts never load this script's separate label file."""
+from pathlib import Path
+import sys,json,hashlib,zipfile,io,datetime
+import numpy as np,pandas as pd
+H=Path(__file__).resolve().parent;R=H.parents[1];sys.path.insert(0,str(H/'deps'))
+def out(name,x): (H/name).write_text(json.dumps(x,ensure_ascii=False,indent=2,default=str)+'\n')
+def yahoo(name,field='close'):
+ z=json.loads((H/'history'/f'{name}.json').read_text())['chart']['result'][0]
+ dates=pd.to_datetime(z['timestamp'],unit='s',utc=True).tz_convert('America/New_York').normalize().tz_localize(None)
+ return pd.Series(z['indicators']['quote'][0][field],index=dates,dtype=float)
+syms=json.loads((R/'vendor/starter-kit/schedule.json').read_text())['symbols'];raw=pd.read_parquet(R/'data/raw/hourly_market_data_2021_2026.parquet');raw=raw.sort_values('timestamp_et')
+cfg=json.loads((R/'experiments/model_comparison_v1_20261003/config.json').read_text());days=pd.DatetimeIndex(sorted(raw.trading_date.unique()));early=set(cfg['early_close_dates']);cols=['open','high','low','close','volume'];grid=pd.DatetimeIndex([pd.Timestamp(str(d.date())+' '+t) for d in days for t in cfg['core_labels'] if str(d.date()) not in early or t<'13:00'])
+quotes=np.stack([raw.pivot(index='timestamp_et',columns='ticker',values=f).reindex(index=grid,columns=syms).to_numpy(float) for f in cols],axis=-1)
+# Daily close is last observed COMPLETED regular research bar. No invented16:00 row.
+reg=raw[raw.timestamp_et.dt.strftime('%H:%M').isin(cfg['core_labels'])].copy();reg=reg[~reg.trading_date.dt.strftime('%Y-%m-%d').isin(early)|(reg.timestamp_et.dt.strftime('%H:%M')<'13:00')]
+closing=reg.groupby(['trading_date','ticker']).tail(1).pivot(index='trading_date',columns='ticker',values='close').reindex(index=days,columns=syms)
+opening=raw[raw.timestamp_et.dt.strftime('%H:%M')=='09:30'].pivot(index='trading_date',columns='ticker',values='open').reindex(index=days,columns=syms)
+preclose=pd.concat({s:yahoo(s) for s in syms},axis=1);preopen=pd.concat({s:yahoo(s,'open') for s in syms},axis=1)
+anchors={}
+for s in ['GE','T']:
+ y=json.loads((H/'history'/(s+'_unit_anchor.json')).read_text())['chart']['result'][0]['indicators']['quote'][0]['close'][0];factor=float(closing.loc[days[0],s]/y);preclose[s]*=factor;preopen[s]*=factor;anchors[s]=factor
+fullclose=pd.concat([preclose,closing]);fullopen=pd.concat([preopen,opening]);fullclose=fullclose[~fullclose.index.duplicated(keep='last')].sort_index();fullopen=fullopen.reindex(fullclose.index)
+missing=fullclose.isna();filled=fullclose.ffill(limit=1);filledopen=fullopen.ffill(limit=1);ret=filled.pct_change(fill_method=None);r1=(filledopen.shift(-1)/filledopen-1).shift(1) # At index t: open_(t-1)->open_t is fully known aftertR1.
+with zipfile.ZipFile(H/'history/ff3_daily.zip') as z: txt=z.read(z.namelist()[0]).decode()
+lines=[x for x in txt.splitlines() if x.split(',')[0].strip().isdigit() and len(x.split(',')[0].strip())==8]
+ff=pd.read_csv(io.StringIO('\n'.join(lines)),header=None,names=['date','Mkt','SMB','HML','RF']);ff.index=pd.to_datetime(ff.pop('date').astype(str),format='%Y%m%d');ff=ff/100.;ff=ff.reindex(fullclose.index)
+features=np.full((len(fullclose),30,10),np.nan)
+excess=ret.sub(ff.RF,axis=0);wealth=(1+excess).cumprod()
+for a,k in enumerate([21,126,252,756]):features[:,:,a]=(wealth/wealth.shift(k)-1).to_numpy()
+features[:,:,4]=features[:,:,1]-pd.DataFrame(features[:,:,1],index=filled.index).shift(126).to_numpy()
+excess=ret.sub(ff.RF,axis=0);features[:,:,5]=excess.rolling(21,min_periods=21).std().to_numpy();features[:,:,6]=excess.rolling(21,min_periods=21).max().to_numpy()
+for t in range(252,len(filled)):
+ f=ff[['Mkt','SMB','HML']].iloc[t-251:t+1].to_numpy();y=excess.iloc[t-251:t+1].to_numpy()
+ if not np.isfinite(f).all() or not np.isfinite(y).all():continue
+ A=np.column_stack([np.ones(252),f]);b=np.linalg.lstsq(A,y,rcond=None)[0];b1=np.linalg.lstsq(A[:,:2],y,rcond=None)[0][1];features[t,:,7]=b1;features[t,:,8]=b1**2;features[t,:,9]=(y-A@b).std(axis=0,ddof=1)
+g=pd.read_excel(H/'history/goyal.xlsx',sheet_name='Monthly');g=g[g.yyyymm.between(201601,202512)].copy();g['d/p']=np.log(g.D12/g.Index);g['e/p']=np.log(g.E12/g.Index);g['tms']=g.lty-g.tbl;g['dfy']=g.BAA-g.AAA;g['available_at']=(pd.to_datetime(g.yyyymm.astype(str),format='%Y%m')+pd.offsets.MonthEnd(0)+pd.Timedelta(days=45)).astype('datetime64[ns]')
+names=['tbl','d/p','e/p','b/m','tms','dfy','ntis','svar'];mac=pd.merge_asof(pd.DataFrame({'date':fullclose.index}),g[['available_at']+names].sort_values('available_at'),left_on='date',right_on='available_at',direction='backward');m=mac[names].to_numpy(float)
+levels=pd.concat({n:yahoo(n) for n in ['SPY','UUP','VIX','GLD']},axis=1).reindex(fullclose.index).ffill(limit=3);levels['termspread']=mac['tms'].to_numpy();levels=levels[['SPY','UUP','termspread','VIX','GLD']]
+# termspread may be negative: signed difference, never log of negativevalue.
+z=(levels-levels.rolling(120,min_periods=60).mean())/levels.rolling(120,min_periods=60).std();delta=np.log(levels[['SPY','UUP','VIX','GLD']]).diff();delta['termspread']=levels.termspread.diff();dm=np.column_stack([z.to_numpy(),delta[['SPY','UUP','termspread','VIX','GLD']].to_numpy()]);dm=np.nan_to_num(dm,nan=0.,posinf=0.,neginf=0.)
+# Recursive FILTER, no smoother. Q/R fixed before any2024results.
+betas=np.zeros((len(filled),30,10));b=np.zeros((30,10));P=np.repeat(np.eye(10)[None],30,axis=0)*.1
+for t in range(1,len(filled)):
+ x=dm[t];yy=np.log(filled.iloc[t].to_numpy()/filled.iloc[t-1].to_numpy());P+=np.eye(10)[None]*1e-5;px=np.einsum('aij,j->ai',P,x);den=np.einsum('ai,i->a',px,x)+.01;gain=px/den[:,None];res=yy-b@x;ok=np.isfinite(res);b[ok]+=gain[ok]*res[ok,None];P[ok]-=np.einsum('ai,aj->aij',gain[ok],px[ok]);betas[t]=b
+pricez=(filled-filled.rolling(120,min_periods=60).mean())/filled.rolling(120,min_periods=60).std();logret=np.log(filled/filled.shift(1))
+asset=np.full((len(days),63,30,11),np.nan,dtype=np.float32);market=np.full((len(days),63,8),np.nan,dtype=np.float32);sm=np.zeros((len(days),10),np.float32);sc=np.zeros((len(days),30,12),np.float32);history=np.full((len(days),120,30),np.nan,np.float32);valid=np.zeros(len(days),bool)
+for j,d in enumerate(days):
+ t=fullclose.index.get_loc(d);idx=np.arange(t-63,t);asset[j]=np.concatenate([r1.iloc[idx].to_numpy()[:,:,None],features[idx]],axis=-1);market[j]=m[idx];sm[j]=dm[t-1];sc[j]=np.column_stack([betas[t-1],pricez.iloc[t-1].to_numpy(),logret.iloc[t-1].to_numpy()]);history[j]=r1.iloc[t-120:t].to_numpy();valid[j]=np.isfinite(asset[j]).all() and np.isfinite(market[j]).all() and np.isfinite(sc[j]).all() and np.isfinite(history[j]).all()
+op=opening.to_numpy();target1=np.full_like(op,np.nan);target1[:-1]=op[1:]/op[:-1]-1;path=np.full((len(days),20,30),np.nan)
+for j in range(len(days)-20):path[j]=np.log(op[j+1:j+21]/op[j:j+20])
+valid[0]=False # unitanchor unavailableuntilfirstJan4completedclose
+np.savez_compressed(H/'features.npz',days=days.strftime('%Y-%m-%d').to_numpy(dtype=str),symbols=np.array(syms),asset=asset,market=market,stable_macro=sm,stable_corporate=sc,history=history,valid=valid,lastclose=closing.ffill(limit=1).shift(1).to_numpy())
+np.savez_compressed(H/'labels.npz',target1=target1,path=path)
+np.savez_compressed(H/'quotes.npz',times=grid.astype(str).to_numpy(dtype=str),symbols=np.array(syms),quotes=quotes)
+windows={}
+for yr in [2024,2025]:
+ yd=days[days.year==yr];windows[str(yr)+'_annual']=yd.strftime('%Y-%m-%d').tolist()
+ for month in [1,4,7,10]:windows[f'{yr}_{month:02}']=yd[yd.month==month][:15].strftime('%Y-%m-%d').tolist()
+out('evaluation_windows.json',windows)
+audit={'raw_sha256':hashlib.sha256((R/'data/raw/hourly_market_data_2021_2026.parquet').read_bytes()).hexdigest(),'symbols':syms,'days':len(days),'history_unit_anchors':anchors,'anchor_available_after':'2021-01-04 completedclose, Jan4row excluded','history_days':len(preclose),'valid_days_by_year':{str(y):int(valid[days.year==y].sum()) for y in range(2021,2026)},'without_history_756_feature_plus63_context_eligible_train':max(0,753-756-63),'train_labels_1':int(np.isfinite(target1[days.year<2024]).all(axis=1).sum()),'train_labels_20':int(np.isfinite(path[:734]).all(axis=(1,2)).sum()),'missing_daily_close_cells':int(missing.loc[days].to_numpy().sum()),'historical_close_policy':'Yahoo split-adjusted quoteclose; noadjclose/dividend adjustment; rawprovidedclose retained; splice no future price rescaling','corporate_action_observation':'NVDA2024/TSLA2022/AMZN2022/GOOGL2022 no rawsplitjump; researchassumeprices splitadjusted, constant syntheticshareunits; dividendpolicy unverified','feature_missing_policy':'past-only forwardcarry maximum1day, nofuturebackfill; masklogged; price execution neverimputed','macro_vintage':'Latest revised history; monthly conservative45days aftermonthend, notcertified pointintime','STABLE_variant':'SPY market, UUP dollar ETF, GLD gold ETF, VIX; daily FRED acquisition404 -> lagged Goyalmonthlytermspread; rolling120z levels+logdiff only, noadditionalrawlevels exceptsignedtermspread','feature_names':['mom21','mom126','mom252','mom756','chmom126','retvol21','maxret21','beta252','betasq','idiovol_ff3_252'],'diffolio_macro':names,'kalman':{'Q':1e-5,'R':.01,'P0':.1,'filter_only':True},'R1_latest_return':'open_(d-2) toopen_(d-1)','price_completion':'ETbarstart+60researchassumption; finalclose regularlastobservedbar proxy; officialclose valuationtimestamp16:00or13:00, quote sourcekept','financial_llm':0}
+out('data_contract.json',audit);print(json.dumps(audit,indent=2))
+
+===== build_factor_asof.py SHA256 e5ca330a25af1391df2b97c8e857628cd5e1f9322ad3eff1efc5081470ac404b =====
+"""One registered D information-time correction. Preserve originalderiveddata.
+Recompute ONLY original10 feature definitions from cached sources, then conservative asofgate.
+Monthly factor availability is a registered monthend+45 assumption, not vintage certification.
+"""
+from pathlib import Path
+import json,time,hashlib
+import numpy as np,pandas as pd
+H=Path(__file__).resolve().parent
+start=time.monotonic();source=(H/'prepare_data.py').read_text();prefix=source.split('g=pd.read_excel',1)[0]
+assert 'np.savez' not in prefix
+scope={'__file__':str(H/'prepare_data.py'),'__name__':'_targeted_factor_features'};exec(compile(prefix,'original10featuredefinitions','exec'),scope)
+index=scope['fullclose'].index;original_features=scope['features'];availability=(index+pd.offsets.MonthEnd(0)+pd.Timedelta(days=45)).to_numpy(dtype='datetime64[ns]');z=np.load(H/'features.npz');payload={k:z[k].copy() for k in z.files};obsdates=[];selecteddates=[];availabledates=[]
+for j,day in enumerate(z['days']):
+ t=index.get_loc(pd.Timestamp(str(day)));observations=np.arange(t-63,t);selected=np.searchsorted(availability,index[observations].to_numpy(dtype='datetime64[ns]'),side='right')-1
+ assert (selected>=0).all()
+ payload['asset'][j,:,:,1:]=original_features[selected].astype(np.float32)
+ payload['valid'][j]=bool(payload['valid'][j] and np.isfinite(payload['asset'][j]).all())
+ assert (availability[selected]<=index[observations].to_numpy(dtype='datetime64[ns]')).all()
+ assert (index[selected]<index[observations]).all()
+ obsdates.append(index[observations].strftime('%Y-%m-%d').to_numpy(dtype=str));selecteddates.append(index[selected].strftime('%Y-%m-%d').to_numpy(dtype=str));availabledates.append(availability[selected].astype('datetime64[D]').astype(str))
+np.savez_compressed(H/'features_factor_asof.npz',**payload)
+np.savez_compressed(H/'factor_availability_map.npz',context_observation_dates=np.asarray(obsdates),feature_economic_dates=np.asarray(selecteddates),assumed_available_dates=np.asarray(availabledates),decision_days=z['days'])
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+y=np.load(H/'labels.npz');days=z['days'];end=np.concatenate([days[1:],['9999-12-31']]);mask=(days>='2021-01-01')&(days<='2023-12-31')&(end<='2023-12-31')&payload['valid']&np.isfinite(y['target1']).all(axis=1)
+report={'source_original_feature_definitions_sha256':sha(H/'prepare_data.py'),'source_original_features_sha256':sha(H/'features.npz'),'corrected_features_sha256':sha(H/'features_factor_asof.npz'),'availability_map_sha256':sha(H/'factor_availability_map.npz'),'asset_tensor_shape':list(payload['asset'].shape),'valid_by_year':{str(yr):int(payload['valid'][np.char.startswith(days,str(yr))].sum()) for yr in range(2021,2026)},'actual_D2021_2023_train_rows':int(mask.sum()),'feature_names_unchanged':True,'mom756_preserved':True,'R1_history_channel_unchanged':bool(np.array_equal(payload['asset'][:,:,:,0],z['asset'][:,:,:,0],equal_nan=True)),'other_model_inputs_unchanged':all(np.array_equal(payload[k],z[k],equal_nan=True) for k in ['market','stable_macro','stable_corporate','history','lastclose']),'all_assumed_available_dates_before_context_observation':True,'availability_assumption':'monthend(economicdate)+45calendar days; latest eligible complete originalfeaturevector at each historicalcontextdate','vintage':'latest revised factors, not certifiedpointintime','example2024Jan2':{'context_end':str(obsdates[list(days).index('2024-01-02')][-1]),'feature_economicdate':str(selecteddates[list(days).index('2024-01-02')][-1]),'assumed_available_at':str(availabledates[list(days).index('2024-01-02')][-1])},'seconds':time.monotonic()-start}
+(H/'factor_availability_report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n');print(json.dumps(report,ensure_ascii=False,indent=2))
+
+===== predict.py SHA256 ae3ec8bf93fd89c27a3be4c35c01f7f2f4ff5c43a827527d6fd71940c7effe1d =====
+"""Inference onlyreads sealedfeatures and fittedcheckpoint; never loads eval labels/quotes."""
+import time,json,os
+import numpy as np,torch
+from common import H,sha,write,Budget,Heavy
+from models import Diffolio,STABLE,sample
+
+def conditions(z,sc,name):
+ if name=='D':return [(z['asset']-np.array(sc['asset_mean'],np.float32))/np.array(sc['asset_std'],np.float32),(z['market']-np.array(sc['macro_mean'],np.float32))/np.array(sc['macro_std'],np.float32)]
+ return [(z['stable_macro']-np.array(sc['macro_mean'],np.float32))/np.array(sc['macro_std'],np.float32),(z['stable_corporate']-np.array(sc['corp_mean'],np.float32))/np.array(sc['corp_std'],np.float32)]
+def predict(name,seed,trainyear,testyear):
+ assert name in ['D','S'] and seed in [20261004,20261005] and (trainyear,testyear) in [(2023,2024),(2024,2025)],'Unregisteredinferenceconfiguration'
+ tag=f'{name}_{seed}_train{trainyear}';checkpoint=H/'fits'/tag/'checkpoint.pt';state=torch.load(checkpoint,map_location='cpu',weights_only=False);sc=state['scale'];device=torch.device('mps' if torch.backends.mps.is_available() else 'cpu');model=(Diffolio() if name=='D' else STABLE()).to(device);model.load_state_dict(state['model']);torch.set_num_threads(4);feature_source=H/state['config'].get(name+'_feature_source','features.npz');z=np.load(feature_source);C=conditions(z,sc,name);days=z['days'];cache=H/'forecasts'/tag;cache.mkdir(parents=True,exist_ok=True);out={};start=time.monotonic();budget=Budget();codehash=sha(H/'models.py');cphash=sha(checkpoint);feature_filehash=sha(feature_source);predict_codehash=sha(__file__)
+ with Heavy():
+  for j in np.flatnonzero(np.char.startswith(days,str(testyear))):
+   budget.check_time(extra_seconds=time.monotonic()-start)
+   d=str(days[j]);cs=[np.ascontiguousarray(c[j:j+1],dtype=np.float32) for c in C];inputhash=__import__('hashlib').sha256(b''.join(c.tobytes() for c in cs)).hexdigest();identity={'feature_source':feature_source.name,'features_sha256':feature_filehash,'checkpoint':cphash,'model_code':codehash,'predict_code':predict_codehash,'input_sha256':inputhash,'cutoff':d+'T09:09 America/New_York','seed':seed,'samples':100 if name=='D' else 50,'horizon':1 if name=='D' else 20,'units':'simple' if name=='D' else 'step_log_return','joint':'Diffoliomultivariateattention' if name=='D' else 'conditionalindependentstockprior/sharedparameters synchronousscenarioindices'};p=cache/(d+'.npz');meta=cache/(d+'.json')
+   if p.exists():
+    old=json.loads(meta.read_text());assert old['identity']==identity,'CACHE_IDENTITY_MISMATCH';assert sha(p)==old['sample_sha256'];out[d]=np.load(p)['samples'];continue
+   if not z['valid'][j]:raise ValueError('Invalidnativefeatures '+d)
+   budget.use('origins',1,tag+' '+d);ss=time.monotonic();raw=sample(model,name,[torch.tensor(c,device=device) for c in cs],seed+int(d.replace('-','')),device);v=raw*np.array(sc['target_std'])+np.array(sc['target_mean']);assert np.isfinite(v).all();np.savez_compressed(p,samples=v);write(str(meta.relative_to(H)),{'identity':identity,'sample_sha256':sha(p),'shape':list(v.shape),'seconds':time.monotonic()-ss,'device':str(device),'invalid_return_fraction':float((v<=-1).mean()) if name=='D' else None});out[d]=v
+ budget.check_time(extra_seconds=time.monotonic()-start)
+ budget.duration('inference_time',time.monotonic()-start,tag+str(testyear));return out
+
+===== allocators.py SHA256 5809c9de42c6aa4ef3e4bc3b9f47cf78f5125c8ccc160eeb46550db77902ebeb =====
+import numpy as np
+from scipy.optimize import minimize
+
+from agent import constrained
+def validate(w):return constrained(w)
+def gop(samples,old):
+ if not np.isfinite(samples).all() or (samples<=-1).any():return None,{'failure':'invalidreturn sample','invalid_fraction':float((samples<=-1).mean())}
+ # smoothL1 approximatesactualfee penalty, realizedfee engine remains exact.
+ def loss(w):
+  cost=.001*np.sqrt((w-old)**2+1e-12).sum();gross=1+samples@w-cost
+  return -np.log(gross).mean() if gross.min()>0 else 1e6
+ fit=minimize(loss,np.minimum(old,.3),method='SLSQP',bounds=[(0,.3)]*30,constraints=[{'type':'ineq','fun':lambda w:1-w.sum()}],options={'maxiter':200,'ftol':1e-11})
+ if not fit.success:return None,{'failure':'GOPsolver','message':fit.message}
+ return validate(fit.x),{'objective':float(fit.fun),'status':'SOLVED'}
+def shrink(cov):
+ return .9*cov+.1*np.diag(np.diag(cov))+np.eye(30)*max(1e-10,float(np.trace(cov)/30)*1e-6)
+def bl(paths,history):
+ if not np.isfinite(paths).all() or np.abs(paths.sum(axis=1)).max()>50:return None,{'failure':'invalidpath'}
+ view=np.expm1(paths.sum(axis=1));vm=view.mean(axis=0);vc=shrink(np.cov(view.T,ddof=1));hr=np.maximum(history,-.999999);prior=np.asarray([np.prod(1+hr[i:i+20],axis=0)-1 for i in range(len(hr)-19)]);pc=shrink(np.cov(prior.T,ddof=1));pm=pc@np.full(30,1/30);phi=np.linalg.inv(pc);omega=np.linalg.inv(vc);postcov=np.linalg.inv(phi+omega);mu=postcov@(phi@pm+omega@vm)
+ if mu.max()<=0:return np.zeros(30),{'status':'CASH_ALL_NEGATIVE','view_mean':vm.tolist(),'posterior_mean':mu.tolist()}
+ def loss(w):return -float(w@mu)/np.sqrt(max(1e-18,float(w@postcov@w)))
+ fit=minimize(loss,np.full(30,1/30),method='SLSQP',bounds=[(0,.3)]*30,constraints=[{'type':'eq','fun':lambda w:w.sum()-1}],options={'maxiter':250,'ftol':1e-10})
+ if not fit.success:return None,{'failure':'BLsolver','message':fit.message}
+ return validate(fit.x),{'status':'SOLVED','view_mean':vm.tolist(),'view_covariance':vc.tolist(),'posterior_mean':mu.tolist(),'posterior_covariance':postcov.tolist(),'prior_horizon':'past120 daily ->101overlapping20day simple cumulative','gate_no_profitability':True}
+
+===== agent.py SHA256 a1456f83d18f7211bced5bdbd66db8f8b639001c63e1cacbfde2b42a85aeb408 =====
+"""Local shared agent. No external submissions, credentials or financial LLM."""
+import json,hashlib
+import numpy as np
+from jsonschema import Draft202012Validator
+from common import H,R,write
+SCHEMA=json.loads((R/'vendor/starter-kit/schemas/decision.schema.json').read_text())
+SYMBOLS=json.loads((R/'vendor/starter-kit/schedule.json').read_text())['symbols']
+VALIDATOR=Draft202012Validator(SCHEMA)
+def constrained(w):
+ w=np.asarray(w,float)
+ if w.shape!=(30,) or not np.isfinite(w).all() or w.min()<-1e-10 or w.max()>.3+1e-10 or w.sum()>1+1e-10:raise ValueError('Invalidconstrainedweights')
+ # SLSQP floating tolerances only; never repair material violations.
+ out=np.floor(np.clip(w,0,.3)*1e12)/1e12
+ # Remove only the already accepted SLSQP roundoff excess, in decimal ticks.
+ # This leaves every previously schema-valid target unchanged; material errors
+ # still fail above. It never clips model samples or changes a financial gate.
+ total=sum(out.tolist())
+ if total>1+1e-14:
+  k=int(np.argmax(out));ticks=int(np.ceil((total-1)*1e12))+1
+  assert ticks<=102, 'Materialweightrepairforbidden'
+  out[k]=max(0.,out[k]-ticks/1e12)
+ assert sum(out.tolist())<=1+1e-14
+ return out
+def decision(tag,round_id,weights):
+ w=constrained(weights);x={'submission_type':'decision','team_id':'LOCAL_RESEARCH_ONLY','team_token':'FAKE_LOCAL_ONLY','phase':'official','round_id':round_id,'weights':dict(zip(SYMBOLS,w.tolist()))}
+ VALIDATOR.validate(x);assert sum(x['weights'].values())<=1+1e-14
+ write('accounts/'+tag+'/decisions/'+round_id+'.json',x)
+ return w
+
+===== engine.py SHA256 2c21452a669e7c036f9af54b79b5f88d8a79d51d2e7ff6cf4f21d6d13b588c22 =====
+"""Shared30stock+cash officialclock researchproxy ledger, originaldata read only."""
+from pathlib import Path
+import json,importlib.util,time
+import numpy as np,pandas as pd
+from common import H,R,Budget,write,sha,now
+spec=importlib.util.spec_from_file_location('preserved_fee_ledger',R/'experiments/model_comparison_v1_20261003/ledger.py');feeledger=importlib.util.module_from_spec(spec);spec.loader.exec_module(feeledger)
+from allocators import gop,bl,validate
+from agent import decision
+
+def account(tag,days,weights=None,model=None,samples=None,fee=.001,control=None,stop_after=None,resume=False):
+ folder=H/'accounts'/tag
+ if (folder/'sealed.json').exists():raise FileExistsError('Noduplicateaccount '+tag)
+ if folder.exists() and not resume:raise FileExistsError('Partialaccount needs explicit resume '+tag)
+ budget=Budget();budget.use('accounts',1,tag+(' resumed' if resume else ''));start=time.monotonic();folder.mkdir(parents=True,exist_ok=resume)
+ def fingerprint(v):
+  hh=__import__('hashlib').sha256()
+  for d in days:
+   hh.update(d.encode());a=None if v is None else v[d];hh.update(b'NONE' if a is None else np.ascontiguousarray(a).tobytes())
+  return hh.hexdigest()
+ identity={'days':list(days),'model':model,'fee':fee,'control':control,'weights_hash':fingerprint(weights),'samples_hash':fingerprint(samples),'engine':sha(__file__),'allocator':sha(H/'allocators.py'),'agent':sha(H/'agent.py'),'quotes':sha(H/'quotes.npz'),'features':sha(H/'features.npz'),'fee_ledger':sha(R/'experiments/model_comparison_v1_20261003/ledger.py')}
+ if resume:assert json.loads((folder/'identity.json').read_text())==identity,'RESUME_IDENTITY_MISMATCH'
+ else:write('accounts/'+tag+'/identity.json',identity)
+ z=np.load(H/'quotes.npz');f=np.load(H/'features.npz');dates=np.asarray([s[:10] for s in z['times']]);indices=np.flatnonzero(np.isin(dates,days));syms=f['symbols'];q=np.zeros(30);cash=1000000.;rows=[];marks=[];targetpath={};failed=0
+ daily_map={str(d):j for j,d in enumerate(f['days'])};last=np.full(30,np.nan);ages=np.zeros(30,int);begin=0
+ if resume:
+  state=json.loads((folder/'restart_state.json').read_text());q=np.asarray(state['shares']);cash=state['cash'];last=np.asarray(state['last'],float);ages=np.asarray(state['ages']);rows=state['rows'];marks=state['marks'];targetpath=state['targetpath'];failed=state['failed'];begin=state['next_position']
+ def clean(x):
+  if isinstance(x,dict):return {k:clean(v) for k,v in x.items()}
+  if isinstance(x,list):return [clean(v) for v in x]
+  if isinstance(x,(float,np.floating)):return float(x) if np.isfinite(x) else None
+  if isinstance(x,np.integer):return int(x)
+  return x
+ def mark(i,field,update=True):
+  nonlocal last,ages
+  p=z['quotes'][i,:,field].copy();ok=np.isfinite(p)&(p>0);newages=np.where(ok,0,ages+1);newlast=np.where(ok,p,last);used=np.where(ok,p,np.where(newages<=35,newlast,np.nan));held=q!=0
+  if update:last=newlast;ages=newages
+  if not np.isfinite(used[held]).all():raise ArithmeticError('Missingheldmark')
+  return p,used,float(cash+np.dot(q[held],used[held]))
+ for pos in range(begin,len(indices)):
+  i=indices[pos]
+  budget.check_time(extra_seconds=time.monotonic()-start)
+  d=dates[i];rid=1+list(np.unique(z['times'][dates==d])).index(z['times'][i]);j=daily_map[d];raw=z['quotes'][i,:,0];desired=None;allocation_detail=None;status='HOLD_SHARES'
+  if rid==1:
+   if model=='B0':desired=np.zeros(30)
+   elif model=='B1':desired=np.full(30,1/30) if pos==0 else None
+   elif model=='B2':desired=np.full(30,1/30)
+   elif weights is not None:desired=np.asarray(weights[d]) if weights[d] is not None else None
+   else:
+    pc=f['lastclose'][j];held=q!=0
+    if not np.isfinite(pc[held]).all():status='STALE_PAST_HOLD'
+    elif not f['valid'][j]:status='INVALID_INPUT_HOLD'
+    else:
+     old=q*np.nan_to_num(pc)/(cash+np.dot(q[held],pc[held]));s=samples[d]
+     desired,allocation_detail=gop(s,old) if model=='D' else bl(s,f['history'][j]);status='OPTIMIZER_FAILED_HOLD' if desired is None else 'TARGET_WEIGHTS';failed+=int(desired is None)
+   if desired is not None:
+    desired=validate(desired)
+    if control=='matched':desired=np.full(30,desired.sum()/30)
+    desired=decision(tag,f'official-{d}-r{rid}',desired)
+    targetpath[d]=desired.tolist()
+   else:targetpath[d]=None
+  p,used,pre=mark(i,0);beforecash=cash;beforeq=q.copy();delta=np.zeros(30);gross=cost=0.
+  if desired is not None:
+   if np.isfinite(raw).all() and (raw>0).all():cash,q,delta,gross,cost=feeledger.rebalance(cash,q,raw,desired,fee);status='TARGET_EXECUTED'
+   else:status='EXECUTION_MISSING_HOLD'
+  final=pos==len(indices)-1;dayend=final or dates[indices[pos+1]]!=d
+  # Closing observation occurs before an overnight endpoint, even if nextopen ismissing.
+  if dayend:cp,cu,cn=mark(i,3)
+  endpoint=i if final else indices[pos+1]
+  if final:ep,eu,end=cp,cu,cn
+  else:ep,eu,end=mark(endpoint,0,update=False)
+  tm=f'{d} {9+rid-1:02}:30' if rid>1 else d+' 09:30';early=len(indices[dates[indices]==d])<7;close=d+(' 13:00' if early else ' 16:00')
+  etime=close if final else dates[endpoint]+(' 09:30' if dates[endpoint]!=d else f' {9+rid:02}:30')
+  exposure=float(np.dot(q[q!=0],used[q!=0])/(cash+np.dot(q[q!=0],used[q!=0])))
+  rows.append({'round_id':f'official-{d}-r{rid}','time':tm,'raw_price_label':str(z['times'][i]),'cutoff':d+' 09:09' if rid==1 else None,'status':status,'cash_before':beforecash,'shares_before':beforeq.tolist(),'cash':cash,'shares':q.tolist(),'delta':delta.tolist(),'prices_raw':np.where(np.isfinite(p),p,np.nan).tolist(),'prices_used':used.tolist(),'pre_nav':pre,'end_nav':end,'endpoint_time':etime,'endpoint_prices':eu.tolist(),'gross':gross,'fee':cost,'target_weights':desired.tolist() if desired is not None else None,'cash_target':float(1-desired.sum()) if desired is not None else None,'return':end/pre-1,'exposure':exposure,'optimizer':allocation_detail})
+  marks.append({'time':etime,'nav':end})
+  if dayend:
+   marks.append({'time':close,'nav':cn,'raw_close_label':str(z['times'][i])})
+  if stop_after is not None or resume:
+   write('accounts/'+tag+'/restart_state.json',clean({'next_position':pos+1,'shares':q.tolist(),'cash':cash,'last':last.tolist(),'ages':ages.tolist(),'rows':rows,'marks':marks,'targetpath':targetpath,'failed':failed}))
+  if stop_after is not None and pos+1==stop_after:
+   budget.duration('account_time',time.monotonic()-start,tag+' partial');return {'account':tag,'status':'PARTIAL','next_position':pos+1}
+ points={p['time']:p for p in marks};nav=np.array([1e6]+[points[t]['nav'] for t in sorted(points)]);rr=np.array([p['return'] for p in rows]);sd=rr.std(ddof=1) if len(rr)>1 else 0.;summary={'account':tag,'model':model,'K':len(rows),'CR':rows[-1]['end_nav']/1e6-1,'Sharpe':42*rr.mean()/sd if sd else 0.,'MDD':float(np.max(1-nav/np.maximum.accumulate(nav))),'turnover':np.mean([p['gross']/p['pre_nav'] for p in rows]),'fees':sum(p['fee'] for p in rows),'exposure':np.mean([p['exposure'] for p in rows]),'optimizer_fallback_days':failed,'fee_rate':fee,'status':'COMPLETE'}
+ # Missingraw observations retainnull and do not becomeimputedexecutionprices.
+ def clean(x):
+  if isinstance(x,dict):return {k:clean(v) for k,v in x.items()}
+  if isinstance(x,list):return [clean(v) for v in x]
+  if isinstance(x,(float,np.floating)):return float(x) if np.isfinite(x) else None
+  if isinstance(x,np.integer):return int(x)
+  return x
+ write('accounts/'+tag+'/rounds.json',clean(rows));write('accounts/'+tag+'/marks.json',marks);write('accounts/'+tag+'/target_path.json',targetpath);write('accounts/'+tag+'/summary.json',clean(summary));write('accounts/'+tag+'/internal_plan.json',[{'round_id':r['round_id'],'action':'TARGET' if r['target_weights'] is not None else 'HOLD_SHARES','cash_target':r['cash_target'],'status':r['status']} for r in rows]);write('accounts/'+tag+'/sealed.json',{'status':'COMPLETE','noimplicitrerun':True,'identity':identity,'artifact_hashes':{n:sha(folder/n) for n in ['rounds.json','marks.json','target_path.json','summary.json','internal_plan.json']}});budget.check_time(extra_seconds=time.monotonic()-start);budget.duration('account_time',time.monotonic()-start,tag);return summary
+
+===== common.py SHA256 76d78f4539b19fd8ddf3e8ebfe87bd823d9915c51fb735ee4ece4de8512eeadc =====
+from pathlib import Path
+import datetime,json,hashlib,time,fcntl,os
+H=Path(__file__).resolve().parent;R=H.parents[1]
+def sha(p):
+ h=hashlib.sha256()
+ with Path(p).open('rb') as f:
+  for c in iter(lambda:f.read(8*1024*1024),b''):h.update(c)
+ return h.hexdigest()
+def write(name,x):
+ p=H/name;p.parent.mkdir(parents=True,exist_ok=True);tmp=p.with_suffix(p.suffix+'.tmp');tmp.write_text(json.dumps(x,ensure_ascii=False,indent=2,allow_nan=False,default=str)+'\n');tmp.replace(p)
+def now():return datetime.datetime.now(datetime.timezone.utc)
+class Budget:
+ def __init__(self):self.path=H/'budget_ledger.json';self.contract=json.loads((H/'budget_contract.json').read_text());self.limits=self.contract['limits']
+ def use(self,kind,n=1,identity=None):
+  with (H/'budget.lock').open('a') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX);x=json.loads(self.path.read_text());k={'forwards':'origins'}.get(kind,kind)
+   if now()>=datetime.datetime.fromisoformat(self.contract['deadline_utc']):raise RuntimeError('CALENDAR_DEADLINE')
+   wall=(now()-datetime.datetime.fromisoformat(self.contract['started_utc'])).total_seconds();charged=wall+sum(e.get('seconds',0) for e in x['events'])
+   if charged>=self.limits['active_seconds']:raise RuntimeError('CONSERVATIVE_ACTIVE_TIME_CAP')
+   reserved=x.get('reserved_ids',{});ids=reserved.get(k,[])
+   protected=len(ids) if isinstance(ids,list) else int(ids)
+   mandatory=identity in ids if isinstance(ids,list) else False
+   if x['actual'][k]+n+protected-(n if mandatory else 0)>self.limits[k]:raise RuntimeError('PROTECTED_MANDATORY_RESERVATION_'+k)
+   if mandatory:
+    if isinstance(ids,list):ids.remove(identity)
+    else:reserved[k]=max(0,int(ids)-n)
+   if x['actual'][k]+n>self.limits[k]:raise RuntimeError('BUDGET_'+k)
+   x['actual'][k]+=n;x['events'].append({'kind':k,'count':n,'identity':identity,'utc':now().isoformat()});x['actual']['active_seconds']=charged;write('budget_ledger.json',x)
+ def check_time(self,verification=False,extra_seconds=0):
+  x=json.loads(self.path.read_text());wall=(now()-datetime.datetime.fromisoformat(self.contract['started_utc'])).total_seconds();charged=wall+sum(e.get('seconds',0) for e in x['events'])+extra_seconds;reserve=0 if verification else x.get('reserved_ids',{}).get('verification_seconds',7200)
+  if charged>=self.limits['active_seconds']-reserve-60:raise TimeoutError('ACTIVE_TIME_OR_VERIFICATION_RESERVE')
+  if now()>=datetime.datetime.fromisoformat(self.contract['deadline_utc']):raise TimeoutError('CALENDAR_DEADLINE')
+  return self.limits['active_seconds']-charged-reserve
+ def duration(self,kind,seconds,identity):
+  with (H/'budget.lock').open('a') as lock:
+   fcntl.flock(lock,fcntl.LOCK_EX);x=json.loads(self.path.read_text());x['events'].append({'kind':kind,'seconds':seconds,'identity':identity,'utc':now().isoformat()});write('budget_ledger.json',x)
+class Heavy:
+ def __enter__(self):
+  self.f=(H/'heavy.lock').open('a');fcntl.flock(self.f,fcntl.LOCK_EX|fcntl.LOCK_NB);self.f.write(str(os.getpid())+'\n');self.f.flush();return self
+ def __exit__(self,*a):fcntl.flock(self.f,fcntl.LOCK_UN);self.f.close()
+
+===== study.py SHA256 2d84c61be843669b852b56033dd1aee7376276d2f3fe964e40907e82f51fde3d =====
+"""Reproducible sequential study, not an orchestrator replacement. Never silently reruns artifacts."""
+import os,sys,time,json,subprocess,traceback,datetime,fcntl
+from pathlib import Path
+import numpy as np,pandas as pd
+from common import H,R,write,sha,now,Budget
+from predict import predict
+from engine import account
+from agent import constrained
+SEEDS=[20261004,20261005]
+FILES=['verification/agent_roundoff_cache_compatibility.json','rounding_recovery.py','features_factor_asof.npz','factor_availability_map.npz','build_factor_asof.py','study.py','analysis_results.py','finalize.py','audit_all.py','independent_verification.py','independent_verification_corrected.py','models.py','train.py','predict.py','prepare_data.py','agent.py','engine.py','allocators.py','common.py','training_config.json','data_contract.json','prediction_and_execution_contract.json','features.npz','labels.npz','quotes.npz','evaluation_windows.json']
+def read(p):return json.loads(Path(p).read_text())
+def state(phase,**kwargs):
+ write('status.json',{'phase':phase,'updated_utc':now().isoformat(),'driver_pid':os.getpid(),'actual':read(H/'budget_ledger.json')['actual'],'comparison_complete':False,**kwargs})
+def log_event(kind,**kwargs):
+ with (H/'study_events.jsonl').open('a') as f:f.write(json.dumps({'utc':now().isoformat(),'kind':kind,**kwargs},ensure_ascii=False)+'\n')
+def fail(kind,identity,exc):
+ p=H/'study_failures.json';a=read(p) if p.exists() else [];a.append({'kind':kind,'identity':identity,'error':repr(exc),'utc':now().isoformat(),'trace':traceback.format_exc()});write('study_failures.json',a);log_event('failure',stage=kind,identity=identity,error=repr(exc))
+def wait_heavy_released():
+ while True:
+  with (H/'heavy.lock').open('a') as f:
+   try:fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB);fcntl.flock(f,fcntl.LOCK_UN);return
+   except BlockingIOError:Budget().check_time();time.sleep(.2)
+def fit_once(name,seed,year):
+ tag=f'{name}_{seed}_train{year}';p=H/'fits'/tag
+ if (p/'completed.json').exists():
+  c=read(p/'completed.json');assert sha(p/'checkpoint.pt')==c['checkpoint_sha256'];log_event('exact_fit_cache',tag=tag);wait_heavy_released();return True
+ if (p/'failure.json').exists():log_event('preserved_fit_failure',tag=tag);return False
+ state('FIT',current_fit=tag);log_event('fit_wait_or_start',tag=tag)
+ if p.exists():
+  if not (p/'started.json').exists():raise RuntimeError('Partialfit has no supervised PID '+tag)
+  old=read(p/'started.json');pid=old['pid']
+  while True:
+   if (p/'completed.json').exists():wait_heavy_released();return True
+   if (p/'failure.json').exists():return False
+   try:os.kill(pid,0)
+   except ProcessLookupError:raise RuntimeError('Fit process ended without seal '+tag)
+   cmd=subprocess.check_output(['ps','-p',str(pid),'-o','command='],text=True).strip();assert 'train.py '+name+' '+str(seed)+' '+str(year) in cmd,'PID reused; refusing wait/kill'
+   elapsed=(now()-datetime.datetime.fromisoformat(old['utc'])).total_seconds()
+   if elapsed>=7200:
+    os.kill(pid,15);write(f'fits/{tag}/watchdog_failure.json',{'error':'HARD_7200_SECONDS','utc':now().isoformat()});raise TimeoutError('Existingfit7200sec '+tag)
+   Budget().check_time()
+   if int(elapsed)%60<2:state('FIT',current_fit=tag,pid=pid,elapsed_seconds=elapsed,latest_log=read(p/'training_log.json')[-1] if (p/'training_log.json').exists() else None)
+   time.sleep(2)
+ else:
+  with (H/(tag+'_stdout.log')).open('x') as out:
+   child=subprocess.Popen([sys.executable,str(H/'train.py'),name,str(seed),str(year)],stdout=out,stderr=subprocess.STDOUT,cwd=R)
+   begin=time.monotonic()
+   while child.poll() is None:
+    elapsed=time.monotonic()-begin
+    if elapsed>=7200:
+     child.terminate();child.wait(timeout=10);write(f'fits/{tag}/watchdog_failure.json',{'error':'HARD_7200_SECONDS','utc':now().isoformat()});return False
+    Budget().check_time(extra_seconds=elapsed)
+    if int(elapsed)%60<2:state('FIT',current_fit=tag,pid=child.pid,elapsed_seconds=elapsed,latest_log=read(p/'training_log.json')[-1] if (p/'training_log.json').exists() else None)
+    time.sleep(2)
+   code=child.returncode
+  log_event('fit_ended',tag=tag,returncode=code)
+  return code==0 and (p/'completed.json').exists()
+def run_account(tag,days,**kwargs):
+ p=H/'accounts'/tag
+ if (p/'sealed.json').exists():
+  seal=read(p/'sealed.json');assert all(sha(p/n)==v for n,v in seal['artifact_hashes'].items());identity=seal['identity']
+  for key,file in [('engine','engine.py'),('allocator','allocators.py'),('agent','agent.py'),('quotes','quotes.npz'),('features','features.npz')]:
+   if identity[key]==sha(H/file):continue
+   assert key=='agent','CACHE_CODE_OR_DATA_MISMATCH'
+   compat=read(H/'verification/agent_roundoff_cache_compatibility.json')
+   assert compat['passed'] and compat['old_agent_sha256']==identity[key] and compat['new_agent_sha256']==sha(H/file)
+   assert compat['accounts'][tag]['seal_sha256']==sha(p/'sealed.json'),'EXACT_LEGACY_SEAL_REQUIRED'
+   log_event('explicit_roundoff_compatible_account',tag=tag,compatibility_sha256=sha(H/'verification/agent_roundoff_cache_compatibility.json'))
+  assert identity['fee_ledger']==sha(R/'experiments/model_comparison_v1_20261003/ledger.py')
+  assert identity['days']==list(days) and identity['model']==kwargs.get('model') and identity['fee']==kwargs.get('fee',.001) and identity['control']==kwargs.get('control'),'CACHE_POLICY_OR_CLOCK_MISMATCH'
+  for kind in ['weights','samples']:
+   hh=__import__('hashlib').sha256();v=kwargs.get(kind)
+   for d in days:
+    hh.update(d.encode());a=None if v is None else v[d];hh.update(b'NONE' if a is None else np.ascontiguousarray(a).tobytes())
+   assert identity[kind+'_hash']==hh.hexdigest(),'CACHE_INPUT_MISMATCH'
+  log_event('exact_account_cache',tag=tag);return read(p/'summary.json')
+ if p.exists():raise RuntimeError('Partial/failing account preserved, explicit diagnosis needed '+tag)
+ state('ACCOUNT',current_account=tag)
+ try:r=account(tag,days,**kwargs);log_event('account_completed',tag=tag,summary=r);return r
+ except Exception as exc:fail('account',tag,exc);raise
+
+def forecasts(name,seed,year):
+ state('INFERENCE',current_model=name,seed=seed,year=year);return predict(name,seed,year-1,year)
+def year_basic(year,win):
+ for k,days in win.items():
+  if k.startswith(str(year)):
+   for b in ['B0','B1','B2']:run_account(b+'_'+k,days,model=b)
+
+def native_accounts(name,seed,year,samples,win):
+ for k,days in win.items():
+  if k.startswith(str(year)):run_account(f'{name}_{seed}_'+k,days,model=name,samples=samples)
+def final_time_reservation():
+ pending=[x for x in json.loads((H/'budget_ledger.json').read_text())['reserved_ids']['fits'] if x.endswith('train2024')]
+ estimate=sum(7000 if x.startswith('D') else 2200 for x in pending)*2+2500
+ # double-charge estimatedfit duration consistentwith conservative budgetwall+stage accounting.
+ remaining=Budget().check_time()
+ if remaining<estimate:raise TimeoutError('PROTECT_FINAL_FITS_2025_TIME '+str(estimate))
+ write('final_time_reservation.json',{'estimated_remaining_final_stage_seconds':estimate,'verification7200_alreadyreserved':True,'available_beforeverification_seconds':remaining})
+def controls(year,win):
+ if year==2024:final_time_reservation()
+ for n in ['D','S']:
+  for seed in SEEDS:
+   source=H/'accounts'/f'{n}_{seed}_{year}_annual'
+   if not (source/'sealed.json').exists():continue
+   path=read(source/'target_path.json');days=win[f'{year}_annual']
+   run_account(f'{n}_{seed}_{year}_cost0',days,model=n,weights=path,fee=0)
+   run_account(f'{n}_{seed}_{year}_matched',days,model=n,weights=path,control='matched')
+   if n=='S':
+    c=H/'forecasts'/f'S_{seed}_train{year-1}'
+    ss={d:np.expm1(np.load(c/(d+'.npz'))['samples'][:,0]) for d in days}
+    run_account(f'S_GOP_{seed}_{year}_annual',days,model='D',samples=ss)
+def ensemble(year,win,enabled):
+ if not enabled:return
+ if year==2024:final_time_reservation()
+ for seed in SEEDS:
+  for k,days in win.items():
+   if not k.startswith(str(year)):continue
+   dp=read(H/'accounts'/f'D_{seed}_{k}/target_path.json');sp=read(H/'accounts'/f'S_{seed}_{k}/target_path.json')
+   w={d:None if dp[d] is None or sp[d] is None else constrained(.5*np.asarray(dp[d])+.5*np.asarray(sp[d])).tolist() for d in days}
+   run_account(f'E_{seed}_'+k,days,model='E',weights=w)
+
+def function_valid():
+ reasons=[]
+ for n in ['D','S']:
+  for seed in SEEDS:
+   p=H/'fits'/f'{n}_{seed}_train2023/completed.json';a=H/'accounts'/f'{n}_{seed}_2024_annual/summary.json'
+   if not p.exists() or not a.exists():reasons.append(f'{n}/{seed}: missing fit/account');continue
+   fit=read(p);acc=read(a)
+   if fit['parameter_change_l2']<=0 or acc['optimizer_fallback_days']>=252:reasons.append(f'{n}/{seed}: allfallback or zero parameterchange')
+ return {'enabled':not reasons,'reasons':reasons,'profitability_gate':False,'weights':[.5,.5]}
+def freeze(ensemble_choice):
+ p=H/'freeze_manifest.json'
+ hashes={n:sha(H/n) for n in FILES}
+ if p.exists():assert read(p)['hashes']==hashes;return
+ results={x.parent.name:sha(x) for x in (H/'accounts').glob('*2024*/summary.json')}
+ write('freeze_manifest.json',{'utc':now().isoformat(),'hashes':hashes,'development_results_sha256':results,'selection':'Keep registered core/settings with oneD factoravailabilitycorrection selectedbefore2024 model performance, no additionalvariants. Comparison completion does not require profitability.','seeds':SEEDS,'target_year':2025,'final_training_labels':'2021–2024 fullycontained with1/20daypurge','ensemble':ensemble_choice,'prior2025research_exposure':True,'2025_not_unseen_holdout':True})
+
+def operations(win,enabled):
+ days=win['2024_annual'][:2];ops={}
+ for name in ['D','S']+(['E'] if enabled else []):
+  src=H/'accounts'/f'{name}_{SEEDS[0]}_2024_annual'
+  if not (src/'sealed.json').exists():ops[name]={'status':'UNEXECUTED_MISSING_NATIVE_ACCOUNT'};continue
+  path=read(src/'target_path.json');w={d:path[d] for d in days};tag='OPS_'+name+'_14round_restart';p=H/'accounts'/tag
+  if not p.exists():
+   first=account(tag,days,model=name,weights=w,stop_after=7);assert first['status']=='PARTIAL'
+  if not (p/'sealed.json').exists():second=account(tag,days,model=name,weights=w,resume=True)
+  rows=read(p/'rounds.json');assert len(rows)==14 and all(r['gross']==0 for r in rows if not r['round_id'].endswith('r1'))
+  try:account(tag,days,model=name,weights=w)
+  except FileExistsError:duplicate_rejected=True
+  else:raise AssertionError('duplicate accepted')
+  ref=read(src/'rounds.json')[:14]
+  # Finalday endpoint differs by contract: compare transaction state, not annual nextdayendpoint.
+  maxdiff=max(abs(float(a['cash'])-float(b['cash'])) for a,b in zip(rows,ref));qd=max(np.max(np.abs(np.asarray(a['shares'])-np.asarray(b['shares']))) for a,b in zip(rows,ref));assert maxdiff<1e-6 and qd<1e-6
+  ops[name]={'rounds':14,'restart_at':7,'actual_account_attempts':2,'duplicate_rejected_before_new_attempt':duplicate_rejected,'max_cash_difference_vs_uninterrupted_native':maxdiff,'max_share_difference':float(qd),'schema_decisions':len(list((p/'decisions').glob('*.json'))),'fake_credentials_only':True,'actual_server_hold_unverified':True}
+ write('operations_verification.json',ops)
+
+def main():
+ lock=(H/'study.lock').open('a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ win=read(H/'evaluation_windows.json')
+ # Explicitly registered operation-only2daywindow; no alteration of financialwindows.
+ if 'operations_2024_two_days' not in win:win['operations_2024_two_days']=win['2024_annual'][:2];write('evaluation_windows.json',win)
+ write('execution_plan.json',{'mandatory_fits':8,'basic_accounts':70,'ensemble_accounts':20,'annual_cost_and_exposure_controls':16,'common_GOP_S_accounts':4,'restart_accounts_attempts':6,'estimated_total_accounts':122,'controlled_missing_price_fixture_accounts':3,'archived_baseline_account_attempts':3,'remaining_workers_for_final':2,'scientific_variants':{'D':1,'S':0},'failed_pre_correction_fit_attempts':1,'unsealed_interrupted_fit_attempts':1,'failed_roundoff_account_attempts':1,'totalplannedaccountattempts_including_roundoff_failure':123,'totalplannedfitattempts':10,'time_policy':'Finaltraining4+2025eval+verification reserved; no optional fits. Conservative wallplusstages charging. Eachfit supervised7200sec.', 'native_sequence':'D2seeds→S2seeds→2024controls/ensemble→freeze→4finalfits2025→verification→2finalreviews'})
+ valid=[]
+ try:
+  for n in ['D','S']:
+   for seed in SEEDS:
+    if fit_once(n,seed,2023):
+     ss=forecasts(n,seed,2024)
+     if not valid:year_basic(2024,win)
+     native_accounts(n,seed,2024,ss,win);valid.append((n,seed))
+  choice=function_valid();write('ensemble_registration.json',choice)
+  controls(2024,win);ensemble(2024,win,choice['enabled']);operations(win,choice['enabled'])
+  from analysis_results import diagnostics,causality,summary_tables,plots
+  diagnostics(2024);causality(2024);summary_tables();freeze(choice)
+  year_basic(2025,win)
+  for n in ['D','S']:
+   for seed in SEEDS:
+    assert all(sha(H/k)==v for k,v in read(H/'freeze_manifest.json')['hashes'].items()),'FROZEN_SOURCE_CHANGED'
+    if fit_once(n,seed,2024):native_accounts(n,seed,2025,forecasts(n,seed,2025),win)
+  controls(2025,win);ensemble(2025,win,choice['enabled']);diagnostics(2025);summary_tables();plots()
+  from finalize import final_checks_and_reviews
+  final_checks_and_reviews()
+ except BaseException as exc:
+  fail('study','driver',exc);state('PARTIAL_OR_BLOCKED',blocker=repr(exc),next='Inspect failure and preserved artifacts; do not restart completed/currentfits/accounts')
+  raise
+if __name__=='__main__':main()
+
+===== analysis_results.py SHA256 617ca38e1471bf87a5c6cf096c5b55dec5ea99a80f3eab8663f653d00986ab22 =====
+"""Local financial and distribution analyses; never tune on2025."""
+import json,math,sys,hashlib,shutil,importlib
+from pathlib import Path
+import numpy as np,pandas as pd
+from scipy.stats import spearmanr
+from scipy.spatial.distance import pdist
+from common import H,R,sha,write,Budget
+SEEDS=[20261004,20261005]
+def read(p):return json.loads(Path(p).read_text())
+def summary_tables():
+ rows=[];ab=[]
+ for p in sorted((H/'accounts').glob('*/summary.json')):
+  x=read(p);tag=x['account'];parts=tag.split('_')
+  if tag.startswith('OPS_'):continue
+  if parts[0] in ['B0','B1','B2']:candidate=parts[0];seed=None;year=int(parts[1]);window=parts[2]
+  elif parts[0] in ['D','S','E'] and parts[1] in ['20261004','20261005']:candidate=parts[0];seed=int(parts[1]);year=int(parts[2]);window=parts[3]
+  else:ab.append({'kind':'common_GOP_firststep','source_model':'S','account':tag,**x});continue
+  row={'year':year,'candidate':candidate,'seed':seed,'window':window,**x}
+  if window in ['cost0','matched']:ab.append({'kind':'same_target_cost0' if window=='cost0' else 'target_exposure_matched_EW','source_model':candidate,**row})
+  else:rows.append(row)
+ df=pd.DataFrame(rows)
+ if df.empty:return
+ df[df.window=='annual'].to_csv(H/'annual_comparison.csv',index=False);df[df.window!='annual'].to_csv(H/'window_comparison.csv',index=False)
+ ranks=[]
+ for year in [2024,2025]:
+  for window in ['annual','01','04','07','10']:
+   for seed in SEEDS:
+    for group,candidates in [('basic5',['B0','B1','B2','D','S']),('ensemble6',['B0','B1','B2','D','S','E'])]:
+     sub=df[(df.year==year)&(df.window==window)&((df.seed==seed)|df.seed.isna())&df.candidate.isin(candidates)].copy()
+     if set(sub.candidate)!=set(candidates):continue
+     for metric,higher in [('CR',True),('Sharpe',True),('MDD',False),('turnover',False)]:sub[metric+'_rank']=sub[metric].rank(method='average',ascending=not higher)
+     sub['average_rank']=sub[[x+'_rank' for x in ['CR','Sharpe','MDD','turnover']]].mean(axis=1);sub['seed']=seed;sub['candidate_group']=group;ranks+=sub.to_dict('records')
+ pd.DataFrame(ranks).to_csv(H/'rank_comparison.csv',index=False);pd.DataFrame(ab).to_csv(H/'ablation.csv',index=False)
+ if ranks:
+  rk=pd.DataFrame(ranks);rk[rk.window!='annual'].groupby(['year','candidate_group','candidate','seed'])[['CR_rank','Sharpe_rank','MDD_rank','turnover_rank','average_rank']].mean().reset_index().to_csv(H/'short_window_rank_summary.csv',index=False)
+ df.groupby(['year','window','candidate'])[['CR','Sharpe','MDD','turnover']].agg(['mean','min','max']).to_csv(H/'seed_mean_range.csv')
+
+def scores(samples,y):
+ m=samples.mean(axis=0);bias=m-y;crps=np.abs(samples-y).mean(axis=0)-.5*np.abs(samples[:,None]-samples[None,:]).mean(axis=(0,1));corr=spearmanr(m,y).statistic
+ out={'bias':float(bias.mean()),'MSE':float((bias**2).mean()),'MAE':float(np.abs(bias).mean()),'RankIC':float(corr) if np.isfinite(corr) else None,'CRPS':float(crps.mean()),'EnergyScore':float(np.linalg.norm(samples-y,axis=1).mean()-(pdist(samples).mean()*(len(samples)-1)/len(samples)/2 if len(samples)>1 else 0)),'signal_above_roundtrip_20bp_fraction':float((np.abs(m)>.002).mean()),'prediction_crossasset_std':float(m.std()),'sample_std_mean':float(samples.std(axis=0,ddof=1).mean()),'covariance_min_eigenvalue':float(np.linalg.eigvalsh(np.cov(samples.T,ddof=1)).min()),'sample_shape':str(samples.shape),'invalid_return_fraction':float((samples<=-1).mean())}
+ for level in [.5,.8,.9]:
+  lo,hi=np.quantile(samples,[(1-level)/2,(1+level)/2],axis=0);out[f'coverage_{int(level*100)}']=float(((y>=lo)&(y<=hi)).mean());out[f'width_{int(level*100)}']=float((hi-lo).mean())
+ return out
+
+def support_and_fallback(year):
+ """Savedforecast validity and actualHOLD accounting; no subsetcounterfactual ornewcalls."""
+ rows=[];summary=[]
+ for name in ['D','S']:
+  for seed in SEEDS:
+   folder=H/'accounts'/f'{name}_{seed}_{year}_annual'
+   if not (folder/'sealed.json').exists():continue
+   account=read(folder/'summary.json');byday={}
+   for r in read(folder/'rounds.json'):byday.setdefault(r['time'][:10],[]).append(r)
+   current=[]
+   for d,rr in sorted(byday.items()):
+    with np.load(H/'forecasts'/f'{name}_{seed}_train{year-1}'/(d+'.npz')) as z:ss=z['samples']
+    native=ss if name=='D' else np.expm1(ss.sum(axis=1));invalid=int((native<=-1).sum());nonfinite=int((~np.isfinite(native)).sum());guard=(invalid>0 or nonfinite>0) if name=='D' else (not np.isfinite(ss).all() or np.abs(ss.sum(axis=1)).max()>50)
+    first,last=rr[0],rr[-1];detail=first['optimizer'] or {};reason=detail.get('failure',detail.get('status','none'));post=first['pre_nav']-first['fee']
+    row={'year':year,'model':name,'seed':seed,'date':d,'origin_count':1,'forecast_samples':len(ss),'native_horizon':1 if name=='D' else 20,'native_units':'simple' if name=='D' else 'cumulative_simple_from_step_log','native_sample_elements':native.size,'path_elements':ss.size,'native_invalid_simple_elements':invalid,'native_nonfinite_elements':nonfinite,'native_invalid_fraction':invalid/native.size,'allocator_input_guard_pass':not guard,'model_numeric_domain_pass':invalid==nonfinite==0 and not guard,'r1_status':first['status'],'fallback_reason':reason,'cash_fraction_pre_execution':first['cash_before']/first['pre_nav'],'cash_fraction_post_execution':first['cash']/post,'stock_exposure_post_execution':first['exposure'],'actual_day_return_fee_and_overnight':last['end_nav']/first['pre_nav']-1,'actual_day_gross':sum(x['gross'] for x in rr),'actual_day_fees':sum(x['fee'] for x in rr),'sample_min':float(np.nanmin(native)),'sample_max':float(np.nanmax(native))};rows.append(row);current.append(row)
+   g=pd.DataFrame(current);numeric=bool(g.model_numeric_domain_pass.all());guardfail=int((~g.allocator_input_guard_pass).sum());hold=g.r1_status!='TARGET_EXECUTED'
+   summary.append({'year':year,'model':name,'seed':seed,'origins':len(g),'forecast_samples_per_origin':100 if name=='D' else 50,'model_numeric_domain_status':'PASS_ALL' if numeric else 'FAIL_PARTIAL_OR_GUARD','native_invalid_origins':int((g.native_invalid_simple_elements>0).sum()),'native_invalid_elements':int(g.native_invalid_simple_elements.sum()),'native_nonfinite_elements':int(g.native_nonfinite_elements.sum()),'native_sample_elements':int(g.native_sample_elements.sum()),'allocator_guard_HOLD_origins':guardfail,'pipeline_HOLD_origins':int(hold.sum()),'pipeline_TARGET_origins':int((~hold).sum()),'fallback_reason_counts':__import__('json').dumps(g[hold].fallback_reason.value_counts().to_dict()),'mean_cash_fraction_all':g.cash_fraction_post_execution.mean(),'mean_cash_fraction_guard_HOLD':g.loc[~g.allocator_input_guard_pass,'cash_fraction_post_execution'].mean() if guardfail else None,'mean_stock_exposure_all':g.stock_exposure_post_execution.mean(),'pipeline_CR_including_HOLD':account['CR'],'normal_forecast_only_CR':'notdefined; no counterfactual/subset annualCR','pipeline_ledger_validity':'Seeindependentallaccountaudit; shape/physicalvalidity isseparate','model_numeric_domain_pass':numeric})
+ df=pd.DataFrame(rows);df.to_csv(H/f'support_fallback_by_date_{year}.csv',index=False);pd.DataFrame(summary).to_csv(H/f'support_fallback_summary_{year}.csv',index=False)
+ if not df.empty:df.groupby(['year','model','seed','allocator_input_guard_pass','r1_status','fallback_reason'],dropna=False).agg(days=('date','count'),invalid_elements=('native_invalid_simple_elements','sum'),mean_cash_fraction=('cash_fraction_post_execution','mean'),mean_stock_exposure=('stock_exposure_post_execution','mean'),sum_fees=('actual_day_fees','sum'),sum_gross=('actual_day_gross','sum'),mean_actual_day_return=('actual_day_return_fee_and_overnight','mean')).reset_index().to_csv(H/f'support_fallback_groups_{year}.csv',index=False)
+ combined=[pd.read_csv(p) for p in sorted(H.glob('support_fallback_summary_20*.csv'))];allsummary=pd.concat(combined,ignore_index=True) if combined else pd.DataFrame();allsummary.to_csv(H/'support_fallback_summary.csv',index=False)
+ write(f'model_validity_{year}.json',{'scope':'Model output numerical/domain status vs fallback-awarepolicy financialresults; noforbiddenclip/samplediscard','model_results':summary,'ensemble_scope':'Onlyavailablevalid targetweights combined; eitherNone => wholeE HOLD. Optionalexistingchoice isadapter usable-output feasibility, notanassertionallmodeldraws numericallyvalid. No invalidweight/samples usedforallocations.','group_return_interpretation':'Descriptivemeanactualdayreturns ondistinctdategroups; notcausal effect/continuousannualCR/normalforecast-onlyperformance'})
+ return summary
+
+def diagnostics(year):
+ support_and_fallback(year)
+ z=np.load(H/'features.npz');y=np.load(H/'labels.npz');rows=[];empmeta=H/f'empirical_forecast_{year}.json';ids=np.flatnonzero(np.char.startswith(z['days'],str(year)))
+ if not empmeta.exists():Budget().use('origins',len(ids),f'EMP_HISTORY120_{year}');write(empmeta.name,{'origins':len(ids),'samples_per_origin':120,'source':'features.history completedR1past120 only','features_sha256':sha(H/'features.npz'),'units':'simple_next_R1','fit':0})
+ for j in ids:
+  d=str(z['days'][j]);target=y['target1'][j]
+  if np.isfinite(target).all() and j+1<len(z['days']) and z['days'][j+1]<=f'{year}-12-31':rows.append({'year':year,'date':d,'model':'EMP_HISTORY120','seed':None,'horizon':1,**scores(z['history'][j].astype(float),target)})
+  for n in ['D','S']:
+   for seed in SEEDS:
+    p=H/'forecasts'/f'{n}_{seed}_train{year-1}'/(d+'.npz')
+    if not p.exists():continue
+    ss=np.load(p)['samples'];single=ss if n=='D' else np.expm1(ss[:,0])
+    if np.isfinite(target).all() and j+1<len(z['days']) and z['days'][j+1]<=f'{year}-12-31':rows.append({'year':year,'date':d,'model':n,'seed':seed,'horizon':1,**scores(single,target)})
+    if n=='S' and np.isfinite(y['path'][j]).all() and j+20<len(z['days']) and z['days'][j+20]<=f'{year}-12-31':rows.append({'year':year,'date':d,'model':n,'seed':seed,'horizon':20,**scores(np.expm1(ss.sum(axis=1)),np.expm1(y['path'][j].sum(axis=0)))})
+ pd.DataFrame(rows).to_csv(H/f'prediction_diagnostics_{year}.csv',index=False)
+ allrows=[pd.read_csv(p) for p in sorted(H.glob('prediction_diagnostics_20*.csv'))];allrows=pd.concat(allrows,ignore_index=True);allrows.to_csv(H/'prediction_diagnostics.csv',index=False)
+ numeric=[c for c in allrows if c not in ['year','date','model','seed','horizon','sample_shape']];allrows.groupby(['year','model','seed','horizon'],dropna=False)[numeric].mean().reset_index().to_csv(H/'prediction_diagnostic_summary.csv',index=False)
+ development_review(year)
+
+def causality(year):
+ import predict as module
+ from allocators import gop,bl
+ report=[];original_h=module.H;z=np.load(H/'features.npz');labels=np.load(H/'labels.npz');j=int(np.flatnonzero(np.char.startswith(z['days'],str(year)))[0]);d=str(z['days'][j]);old=np.zeros(30)
+ for name in ['D','S']:
+  for seed in [SEEDS[0]]:
+   checkpoint=H/'fits'/f'{name}_{seed}_train{year-1}'/'checkpoint.pt'
+   if not checkpoint.exists():continue
+   source_name='features_factor_asof.npz' if name=='D' else 'features.npz';zz=np.load(H/source_name);outputs=[];weights=[];loaded=[]
+   try:
+    for world in ['base','future_tampered']:
+     t=H/'verification'/'causality'/f'{name}_{seed}_{world}';t.mkdir(parents=True,exist_ok=True);fit=t/'fits'/f'{name}_{seed}_train{year-1}';fit.mkdir(parents=True,exist_ok=True)
+     for dst,src in [(fit/'checkpoint.pt',checkpoint),(t/'models.py',H/'models.py')]:
+      if not dst.exists():dst.symlink_to(src)
+     subset={k:zz[k][[j,min(j+1,len(zz[k])-1)]].copy() if k!='symbols' else zz[k].copy() for k in zz.files};subset['days'][1]='2029-01-01'
+     if world=='future_tampered':
+      for k in ['asset','market','stable_macro','stable_corporate','history','lastclose']:subset[k][1]=999
+     np.savez_compressed(t/source_name,**subset);np.savez_compressed(t/'labels.npz',target1=labels['target1'][[j]].copy()*(1000 if world=='future_tampered' else 1));np.savez_compressed(t/'quotes.npz',prices=np.array([999999 if world=='future_tampered' else 1.]))
+     savedload=np.load
+     def spy(path,*args,**kwargs):
+      pp=Path(path);loaded.append(str(pp))
+      if pp.name in ['labels.npz','quotes.npz']:raise AssertionError('EVALUATOR_DATA_READ')
+      return savedload(path,*args,**kwargs)
+     savedwrite=module.write
+     def localwrite(rel,obj):
+      dest=t/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False)+'\n')
+     module.H=t;module.write=localwrite;module.np.load=spy
+     try:result=module.predict(name,seed,year-1,year)[d]
+     finally:module.np.load=savedload;module.write=savedwrite
+     outputs.append(result);w,_=gop(result,old) if name=='D' else bl(result,z['history'][j]);weights.append(w)
+    error=float(np.max(np.abs(outputs[0]-outputs[1])));sameweights=(weights[0] is None and weights[1] is None) or (weights[0] is not None and weights[1] is not None and np.allclose(weights[0],weights[1],atol=1e-10,rtol=0));assert error==0 and sameweights
+    report.append({'model':name,'seed':seed,'date':d,'future_labels_and_execution_prices_changed':True,'future_condition_row_changed':True,'past_tensor_fixed':True,'current_account_fixed':'Actual firstR1 initial$1M cash, zero shares','max_sample_difference':error,'weights_unchanged':sameweights,'evaluator_read_attempts':0,'actual_new_origins':2,'loaded_files':sorted(set(loaded)),'scope':'Inference isolation with fixed past input, not full raw preprocessing regeneration'})
+   finally:module.H=original_h
+ write('causality_verification.json',report)
+ # Independently check monthly release assumptions andtrain purge/scaler ranges.
+ sys.path.insert(0,str(H/'deps'));g=pd.read_excel(H/'history/goyal.xlsx',sheet_name='Monthly');g=g[g.yyyymm.between(201601,202512)];available=(pd.to_datetime(g.yyyymm.astype(str),format='%Y%m')+pd.offsets.MonthEnd(0)+pd.Timedelta(days=45)).to_numpy(dtype='datetime64[ns]');cut=np.asarray(z['days'],dtype='datetime64[D]')-np.timedelta64(1,'D');idx=np.searchsorted(available,cut,side='right')-1;assert (available[idx]<=cut).all()
+ fits={}
+ for p in (H/'fits').glob('*/completed.json'):
+  x=read(p);yr=int(p.parent.name[-4:]);assert x['scaler']['max_label_end']<=f'{yr}-12-31' and x['scaler']['feature_fit_maxdate']<=f'{yr}-12-31';fits[p.parent.name]={k:x['scaler'][k] for k in ['max_label_end','feature_fit_maxdate','train_rows']}
+ write('availability_and_purge_verification.json',{'macro_delay_days':45,'available_before_previous_day':True,'not_point_in_time_certification':True,'fits':fits,'previous_complete_observation_policy':True,'core_source_review':'reviews/review_scope.json'})
+
+def plots():
+ import os;os.environ['MPLCONFIGDIR']=str(H/'runtime/matplotlib')
+ import matplotlib;matplotlib.use('Agg');import matplotlib.pyplot as plt
+ (H/'plots').mkdir(exist_ok=True)
+ for year in [2024,2025]:
+  for window in ['annual','01','04','07','10']:
+   fig,ax=plt.subplots(figsize=(11,5))
+   for p in sorted((H/'accounts').glob(f'*{year}_{window}/marks.json')):
+    if p.parent.name.startswith('S_GOP'):continue
+    mm=read(p);points={x['time']:x['nav'] for x in mm};ts=sorted(points);ax.plot(pd.to_datetime(ts),np.array([points[t] for t in ts])/1e6,label=p.parent.name.replace('_'+str(year)+'_'+window,''),linewidth=1)
+   ax.set_title(f'{year} {window}: NAV / initial; 0.1% fee; historical bar proxy, close timestamp assumption');ax.set_ylabel('NAV / $1M');ax.legend(fontsize=7,ncol=3);fig.autofmt_xdate();fig.tight_layout();fig.savefig(H/'plots'/f'nav_{year}_{window}.png',dpi=150);plt.close(fig)
+ for p in (H/'fits').glob('*/training_log.json'):
+  log=read(p);fig,ax=plt.subplots(figsize=(8,4));ax.plot([x['step'] for x in log],[x['noise_mse'] for x in log],label='noise MSE');ax.plot([x['step'] for x in log],[x['total_loss'] for x in log],label='total loss');ax.set_title(p.parent.name);ax.set_xlabel('updates');ax.legend();fig.tight_layout();fig.savefig(H/'plots'/(p.parent.name+'_loss.png'),dpi=130);plt.close(fig)
+
+def time_accounting():
+ """Conservative wall-plus-stages accounting, reservations are not actual use."""
+ import datetime
+ from common import now
+ ledger=read(H/'budget_ledger.json');contract=read(H/'budget_contract.json')
+ wall=(now()-datetime.datetime.fromisoformat(contract['started_utc'])).total_seconds()
+ stages={}
+ for e in ledger['events']:
+  if 'seconds' in e:stages[e['kind']]=stages.get(e['kind'],0)+e['seconds']
+ failures=read(H/'study_failures.json') if (H/'study_failures.json').exists() else []
+ attempts=[e for e in ledger['events'] if e.get('kind')=='accounts' and e.get('identity')=='S_20261004_2024_annual']
+ rounding=read(H/'verification/S_weight_roundoff_recovery.json')
+ failure=next(e for e in failures if e['kind']=='account' and e['identity']=='S_20261004_2024_annual')
+ measured_window=(datetime.datetime.fromisoformat(failure['utc'])-datetime.datetime.fromisoformat(attempts[0]['utc'])).total_seconds()
+ out={'utc':now().isoformat(),'wall_elapsed_seconds':wall,'charged_stage_seconds_by_kind':stages,'stage_seconds_sum':sum(stages.values()),'current_conservative_charge_seconds':wall+sum(stages.values()),'limit_seconds':contract['limits']['active_seconds'],'stored_actual_active_seconds_last_count_event':ledger['actual']['active_seconds'],'counts':{k:v for k,v in ledger['actual'].items() if k!='active_seconds'},'unconsumed_reservations_not_actual_use':ledger['reserved_ids'],'policy':'Wall elapsed plus explicitly recorded stage durations deliberately double-counts time inside these stages; this is a conservative ceiling, not measured compute hours. Calendar wall includes idle/connection gaps. Reservations are protected future capacity and are not charged actual counts. Live fit check adds its current elapsed before its duration is sealed. Failed attempts remain counted, no refunds.','failed_S_account_measured_timestamp_window_seconds':measured_window,'failed_S_account_charged_conservative_seconds':rounding['failed_time_conservative_charged_seconds'],'failed_S_account_additional_conservative_overestimate_seconds':rounding['failed_time_conservative_charged_seconds']-measured_window,'failed_S_account_time_note':'Original recovery charged preceding D account completion through S failure, which also includes separately charged S fit/inference. Retained as disclosed conservative overestimate, no refund. Account start from original budget use event is available for actual measured window.'}
+ write('verification/time_accounting.json',out);return out
+
+def development_review(year):
+ """No new training, sampling, portfolio runs or model-selection search."""
+ import torch
+ from models import STABLE
+ from predict import conditions
+ from common import now
+ started=__import__('time').monotonic();torch.set_num_threads(1)
+ z=np.load(H/'features.npz');ids=np.flatnonzero(np.char.startswith(z['days'],str(year)))
+ core=[]
+ for seed in SEEDS:
+  cp=H/'fits'/f'S_{seed}_train{year-1}'/'checkpoint.pt'
+  if not cp.exists():continue
+  state=torch.load(cp,map_location='cpu',weights_only=False);net=STABLE();net.load_state_dict(state['model']);net.eval()
+  assert all(torch.isfinite(v).all() for v in net.state_dict().values())
+  c=conditions(z,state['scale'],'S');macro=torch.tensor(c[0][ids],dtype=torch.float32);corp=torch.tensor(c[1][ids],dtype=torch.float32)
+  with torch.no_grad():
+   full,shared,g=net.context(macro,corp)
+   assert torch.equal(full[:,:,:16],shared[:,:,:16]) and torch.count_nonzero(shared[:,:,16:])==0
+   assert g.min()>=0 and g.max()<=2
+   # Independent expression check of the same fitted U-Net's two evaluations.
+   rng=np.random.default_rng(seed);x=torch.tensor(rng.standard_normal((2,20,30)),dtype=torch.float32);t=torch.tensor([0,199]);f,sh,gg=net.context(macro[:2],corp[:2])
+   xx=x.permute(0,2,1).reshape(60,20);tt=t[:,None].expand(2,30).reshape(-1)
+   base=net.unet(xx,tt,sh.reshape(60,32));complete=net.unet(xx,tt,f.reshape(60,32))
+   expected=(base+gg.reshape(60,1)*(complete-base)).reshape(2,30,20).permute(0,2,1)
+   actual,_=net(x,t,context=(f,sh,gg));err=float(torch.max(torch.abs(actual-expected)))
+   at0,_=net(x,t,context=(f,sh,torch.zeros_like(gg)));at1,_=net(x,t,context=(f,sh,torch.ones_like(gg)))
+   e0=float(torch.max(torch.abs(at0-base.reshape(2,30,20).permute(0,2,1))));e1=float(torch.max(torch.abs(at1-complete.reshape(2,30,20).permute(0,2,1))))
+   assert max(err,e0,e1)<1e-5
+   core.append({'seed':seed,'checkpoint_sha256':sha(cp),'finite_weights':True,'unet_input_output_shape':[2,20,30],'temporal_resolutions':[20,10,20],'same_unet_shared_and_full':True,'macro_padding_zero_verified':True,'gate_formula':'2*sigmoid(linear(full_condition))','gate_range':[float(g.min()),float(g.max())],'gate_mean':float(g.mean()),'gate_standard_deviation':float(g.std()),'guidance_formula_max_error':err,'gate_zero_macro_only_max_error':e0,'gate_one_full_only_max_error':e1,'tolerance':1e-5,'new_fit':0,'new_forecast_origin':0})
+ financial=[]
+ for n in ['D','S']:
+  for seed in SEEDS:
+   tags={k:f'{n}_{seed}_{year}_{k}' for k in ['annual','cost0','matched']}
+   if n=='S':tags['common_firststep_GOP']=f'S_GOP_{seed}_{year}_annual'
+   values={k:read(H/'accounts'/tag/'summary.json') for k,tag in tags.items() if (H/'accounts'/tag/'sealed.json').exists()}
+   if 'annual' not in values:continue
+   native=values['annual'];rr=read(H/'accounts'/tags['annual']/'rounds.json');r1=[r for r in rr if r['round_id'].endswith('-r1')]
+   v={'model':n,'seed':seed,'accounts':values,'annual_CR':native['CR'],'annual_fees':native['fees'],'round_average_turnover':native['turnover'],'r1_mean_gross_over_pre_nav':float(np.mean([r['gross']/r['pre_nav'] for r in r1])),'r1_target_days':sum(r['target_weights'] is not None for r in r1),'r1_HOLD_days':sum(r['target_weights'] is None for r in r1),'sum_gross':sum(r['gross'] for r in rr),'fee_gross_ratio':native['fees']/sum(r['gross'] for r in rr) if sum(r['gross'] for r in rr) else 0,'cash_exposure_note':'Native S daily BL equality simplex fully invests for positive posterior opportunities; negative opportunity cash branch is permitted. Intraday HOLD is actual shares.'}
+   if 'cost0' in values:
+    v['cost0_minus_native_CR_same_frozen_targets']=values['cost0']['CR']-native['CR']
+    source=read(H/'accounts'/tags['annual']/'target_path.json');control=read(H/'accounts'/tags['cost0']/'target_path.json')
+    assert set(source)==set(control)
+    assert all((source[d] is None)==(control[d] is None) for d in source)
+    md=max([float(np.max(np.abs(np.asarray(source[d])-np.asarray(control[d])))) for d in source if source[d] is not None]+[0.])
+    assert md<=1.1e-10
+    v['frozen_target_postvalidation_max_abs_difference']=md
+    v['frozen_target_postvalidation_note']='Same saved target path supplied, same None/HOLD dates. Repeated decimal-floor validation can remove a 1e-12 quantum; disclosed numerical difference, no policy reoptimization.'
+   if 'matched' in values:v['native_minus_exposure_matched_CR']=native['CR']-values['matched']['CR']
+   financial.append(v)
+ out={'utc':now().isoformat(),'year':year,'core_runtime_probes':core,'paper_scope':'Equation-based STABLE core, not author-checkpoint or exact author architecture reproduction. Original paper gives convolutional U-Net and shared/full MLG but omits layer dimensions, padding/injection, exact Kalman Q/R/init and schedule. 32/64 channels, 20->10->20, zero corporate padding, sigmoid bounded gate, random-walk filter Q1e-5/R.01/P0.1, linear T200/DDIM30 are registered choices. Original text MSE vs vector norm reduction ambiguity remains, not a confirmed bug.','Kalman_scope':'prepare_data.py recursive filter only, beta from contemporaneous log-close return and macro through prior completed day; no backward smoother. SPY/UUP/GLD proxies, VIX and lag45day monthly Goyal term spread replace paper inputs. Latest revised macro/FF vintages remain noncertified PIT; no unsupported availability certification.','joint_scope':'Per-stock conditional product noise with shared parameters/macros; synchronized scenario indices do not establish learned multivariate residual coupling. BL prior historical covariance supplies another correlation source.','financial':financial,'selected_diagnostic_hypothesis':'Quantify native daily S BL turnover/cost drag with fixed-target cost0 and target-exposure matched EW; use first-step common GOP as a distinct horizon/allocator control. These are already registered controls, not new tuning.','changes_chosen':'D one registered information-time variant already consumed; ordinary S 1.9e-11 constraint roundoff fix only, preserving prior sealed targets. No additional scientific variant chosen.','unselected_hypotheses':[{'candidate':'D unit/inverse-normalization/noise/DDIM change','reason':'Existing source/oracle/checkpoint diagnosis did not establish a specific arithmetic or unit bug; physical invalid outputs remain disclosed. D science variant cap1 consumed; no hidden clipping/date dropping.'},{'candidate':'S transaction penalty/rebalance threshold/guidance or L2 reduction change','reason':'Costless native Sharpe objective and daily adaptation can explain turnover, but poor 2024 financial outcome alone does not establish a core implementation bug or justify post-result coefficient search. Author reduction/schedule unspecified. Keep original registered science and mandatory final4 fits/2workers protected.'},{'candidate':'Re-tune on 2025','reason':'Forbidden; source/config frozen before 2025 execution.'}], 'ensemble_rule':'Fixed50/50 if adapter has usable valid target outputs; either unavailable target -> whole ensemble HOLD. No profitability gate; numerical generative validity is separate.'}
+ write(f'verification/development_core_cost_review_{year}.json',out)
+ Budget().duration('verification_time',__import__('time').monotonic()-started,f'development_core_cost_review_{year}')
+ time_accounting();return out
+
+===== audit_all.py SHA256 0ec3e6c309d386fd2c4b25a690334ba9075053455c2d42a76d80118d05a3ad4f =====
+"""Execute independently authored arithmetic against every sealed account.
+The original checker is preserved byte-for-byte. This wrapper selects registeredfee0 controls
+and aggregates maximum errors by field; no engine/allocator imports.
+"""
+import json,re,sys,hashlib,importlib.util,time,copy
+from pathlib import Path
+import numpy as np
+H=Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location('independent_authored_checker',H/'independent_verification_corrected.py');v=importlib.util.module_from_spec(spec);spec.loader.exec_module(v)
+oldspec=importlib.util.spec_from_file_location("immutable_independent_checker",H/"independent_verification.py");oldv=importlib.util.module_from_spec(oldspec);oldspec.loader.exec_module(oldv)
+class CompactAudit(v.Audit):
+ def equal(self,got,expected,key):
+  n=len(self.failures);short=re.sub(r'^\d+\.','',key.rsplit(':',1)[-1]);short=re.sub(r'^mark\d+\.','mark.',short)
+  super().equal(got,expected,short)
+  if len(self.failures)>n:self.failures[-1]=key
+
+def main():
+ audit=CompactAudit();archive=H/'versions/pre_temporal_close_carry';folders=sorted(x.parent for x in (H/'accounts').glob('*/sealed.json'))+sorted(x.parent for x in (archive/'accounts').glob('*/sealed.json'))
+ fixtures={}
+ for root in [archive/'missing_execution_fixture',H/'verification/missing_execution_fixture',H/'verification/missing_held_overnight_fixture']:
+  fp=root/'fixture.json'
+  if fp.exists():
+   f=v.read(fp);folder=root/'accounts'/Path(f['account']).name
+   assert (folder/'sealed.json').exists();folders.append(folder);fixtures[str(folder)]=(root,f)
+ report={'code_sha256':v.digest(Path(__file__)),'independently_authored_core_sha256':v.digest(H/'independent_verification.py'),'executed_reference_sha256':v.digest(H/'independent_verification_corrected.py'),'authorship_note':'Immutable independentworker base for archivedaccounts; rootamended ONLY close-before-overnight chronology for newaccounts, pendingfinal independentfinancialreview.','tolerances':{'absolute':v.ATOL,'relative':v.RTOL},'arithmetic_cases':v.arithmetic_cases(),'account_paths':[str(p) for p in folders],'accounts':[],'controlled_fixtures':[],'failures':audit.failures,'maxerrors':audit.maxerrors}
+ try:
+  audit.require(bool(folders),'no sealed accounts');raw=H.parents[1]/'data/raw/hourly_market_data_2021_2026.parquet';prices=v.Prices(H,audit,raw)
+  for folder in folders:
+   try:
+    ref=oldv if archive in folder.parents else v
+    expected_fee=0. if folder.name.endswith('_cost0') else .001;ref.FEE=expected_fee;audit.require(v.read(folder/'summary.json')['fee_rate']==expected_fee,str(folder)+': registeredfee');seal=v.read(folder/'sealed.json')
+    for n,s in seal['artifact_hashes'].items():audit.require(v.digest(folder/n)==s,str(folder)+': sealed hash '+n)
+    selected=prices
+    if str(folder) in fixtures:
+     root,f=fixtures[str(folder)];selected=copy.copy(prices);selected.fields={k:x.copy() for k,x in prices.fields.items()};audit.require(selected.fields['open'][f['row'],f['symbol_index']]==f['original_price'],'fixture.original_price');selected.fields['open'][f['row'],f['symbol_index']]=np.nan
+     with np.load(root/'quotes.npz') as qq:
+      for k,field in enumerate(['open','high','low','close','volume']):audit.equal(qq['quotes'][:,:,k],selected.fields[field],'controlled_fixture.'+field)
+     report['controlled_fixtures'].append({'actual_account_path':str(folder),'original_record':f})
+    rows=v.read(folder/'rounds.json')
+    for a,b in zip(rows,rows[1:]):audit.equal(a['end_nav'],b['pre_nav'],str(folder)+':consecutive_endpoint_pre_nav')
+    result=ref.check_account(folder,selected,audit);result['reference_version']='immutable_original' if ref is oldv else 'root_temporal_carry_amendment';report['accounts'].append(result)
+   except Exception as exc:audit.failures.append(str(folder)+': '+repr(exc))
+ except Exception as exc:audit.failures.append(repr(exc))
+ report['passed']=not audit.failures;report['accounts_checked']=len(report['accounts']);print(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False));return 0 if report['passed'] else 1
+if __name__=='__main__':sys.exit(main())
+
+===== independent_verification.py SHA256 340f349df23d9222a9b13a6dd4ee6c9e9c43536999dee37d44e78e309d339910 =====
+#!/usr/bin/env python3
+"""Read-only independent sealed-account checker (Python 3.11, numpy, pandas).
+Run locally: python proposal/independent_verification.py --root PROJECT
+Parquet reading additionally needs a pandas parquet backend (pyarrow/fastparquet).
+No project code is imported. JSON goes only to stdout; exit 1 means failure.
+Carry counts valuation observations in this account, matching the sealed contract:
+execution open, prospective endpoint (nonmutating), daily close (mutating).
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+import numpy as np
+import pandas as pd
+
+DEFAULT = '/Users/soobeenkim/Projects/ICAIF2026/experiments/research_diffolio_stable_v1_20261005'
+ATOL, RTOL, FEE, CAP, INITIAL, MAX_AGE = 1e-7, 1e-9, .001, .3, 1e6, 35
+
+def read(p):
+    return json.loads(p.read_text())
+
+def digest(p):
+    h = hashlib.sha256()
+    with p.open('rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+def vector(x):
+    return np.asarray(x, dtype=float)
+
+def value(c, q, p):
+    held = q != 0
+    if not np.isfinite(p[held]).all():
+        raise ValueError('missing held valuation price')
+    return float(c + np.dot(q[held], p[held]))
+
+def transaction(c, q, d, raw):
+    traded = d != 0
+    if not (np.isfinite(raw[traded]) & (raw[traded] > 0)).all():
+        raise ValueError('trade on unavailable raw price')
+    buy = float(np.dot(np.maximum(d[traded], 0), raw[traded]))
+    sell = float(np.dot(np.maximum(-d[traded], 0), raw[traded]))
+    cost = FEE * (buy + sell)
+    return c - buy + sell - cost, q + d, buy + sell, cost
+
+def metrics(returns, points, gross, pre):
+    rr = vector(returns)
+    nav = vector([INITIAL] + [points[t] for t in sorted(points)])
+    sd = float(rr.std(ddof=1)) if len(rr) > 1 else 0.
+    return {'K': len(rr), 'CR': nav[-1] / INITIAL - 1,
+            'Sharpe': float(42 * rr.mean() / sd) if sd else 0.,
+            'MDD': float(np.max(1 - nav / np.maximum.accumulate(nav))),
+            'turnover': float(np.mean(vector(gross) / vector(pre)))}
+
+def arithmetic_cases():
+    # Synthetic arithmetic only; no model, account or market execution.
+    p = vector([100., 200.]); q = np.zeros(2)
+    c, q, g, f = transaction(INITIAL, q, vector([1000., 0.]), p)
+    assert c == 899900. and f == 100. and value(c, q, p) == 999900.
+    w = q * p / value(c, q, p)
+    assert np.isclose(w[0], 100000 / 999900)
+    c2, q2, g2, f2 = transaction(c, q, np.zeros(2), p)
+    assert c2 == c and np.array_equal(q2, q) and g2 == f2 == 0
+    assert value(INITIAL, np.zeros(2), vector([np.nan, np.nan])) == INITIAL
+    overnight = value(c2, q2, vector([110., 200.]))
+    final = value(c2, q2, vector([105., 200.]))
+    assert overnight == 1009900. and final == 1004900.
+    m = metrics([overnight / INITIAL - 1, final / overnight - 1],
+                {'2025-01-01 16:00': 999900., '2025-01-02 09:30': overnight,
+                 '2025-01-02 16:00': final}, [g, 0], [INITIAL, overnight])
+    assert m['K'] == 2 and np.isclose(m['MDD'], 1 - final / overnight)
+    return ['all_cash', 'initial_fee', 'post_fee_weights', 'HOLD', 'overnight', 'final_close']
+
+class Audit:
+    def __init__(self):
+        self.failures = []
+        self.maxerrors = {}
+    def require(self, ok, key):
+        if not bool(ok):
+            self.failures.append(key)
+    def equal(self, got, expected, key):
+        a, b = vector(got), vector(expected)
+        if a.shape != b.shape:
+            self.failures.append(key + ': shape'); return
+        same_missing = np.array_equal(np.isnan(a), np.isnan(b))
+        finite = np.isfinite(a) & np.isfinite(b)
+        err = float(np.max(np.abs(a[finite] - b[finite]))) if finite.any() else 0.
+        self.maxerrors[key] = max(err, self.maxerrors.get(key, 0.))
+        self.require(same_missing and not np.isinf(a).any() and not np.isinf(b).any()
+                     and np.allclose(a, b, atol=ATOL, rtol=RTOL, equal_nan=True), key)
+
+class Prices:
+    def __init__(self, root, audit, parquet):
+        self.root = root
+        with np.load(root / 'quotes.npz', allow_pickle=False) as z:
+            self.symbols = [str(s) for s in z['symbols']]
+            self.labels = [str(s) for s in z['times']]
+            cached = z['quotes'].copy()
+        with np.load(root / 'features.npz', allow_pickle=False) as z:
+            audit.require(self.symbols == [str(s) for s in z['symbols']], 'symbol_order.features')
+        contract = read(root / 'data_contract.json')
+        audit.require(self.symbols == contract['symbols'], 'symbol_order.contract')
+        self.parquet = parquet
+        audit.require(digest(parquet) == contract['raw_sha256'], 'original_parquet.sha256')
+        raw = pd.read_parquet(parquet, columns=['timestamp_et', 'ticker', 'open', 'high', 'low', 'close', 'volume'])
+        ts = pd.to_datetime(raw['timestamp_et'])
+        if ts.dt.tz is not None:
+            ts = ts.dt.tz_convert('America/New_York').dt.tz_localize(None)
+        raw = raw.assign(timestamp_et=ts)
+        cfg = read(root.parents[1] / 'experiments/model_comparison_v1_20261003/config.json')
+        early = set(cfg['early_close_dates'])
+        raw_days = sorted(ts.dt.strftime('%Y-%m-%d').unique())
+        expected_grid = [pd.Timestamp(d + ' ' + t) for d in raw_days
+                         for t in cfg['core_labels'] if d not in early or t < '13:00']
+        audit.require([pd.Timestamp(t) for t in self.labels] == expected_grid,
+                      'quote_grid.original_calendar')
+        if raw.duplicated(['timestamp_et', 'ticker']).any():
+            raise ValueError('duplicate original timestamp/ticker')
+        index = pd.DatetimeIndex(pd.to_datetime(self.labels))
+        if index.has_duplicates or not index.is_monotonic_increasing:
+            raise ValueError('quote grid must be unique and chronological')
+        self.fields = {}
+        for j, field in enumerate(['open', 'high', 'low', 'close', 'volume']):
+            arr = raw.pivot(index='timestamp_et', columns='ticker', values=field).reindex(index=index, columns=self.symbols).to_numpy(float)
+            audit.equal(cached[:, :, j], arr, 'quotes.original.' + field)
+            self.fields[field] = arr
+        self.positions = {pd.Timestamp(t): i for i, t in enumerate(self.labels)}
+    def get(self, label, field):
+        return self.fields[field][self.positions[pd.Timestamp(label)]].copy()
+
+
+def check_account(folder, prices, audit):
+    name = str(folder)
+    seal = read(folder / 'sealed.json')
+    audit.require(seal.get('status') == 'COMPLETE', name + ': seal')
+    rows, marks, summary = (read(folder / f) for f in ['rounds.json', 'marks.json', 'summary.json'])
+    targets = read(folder / 'target_path.json')
+    if not rows:
+        raise ValueError('empty sealed account')
+    n = len(prices.symbols)
+    c, q = INITIAL, np.zeros(n)
+    last, ages = np.full(n, np.nan), np.zeros(n, dtype=int)
+    points, returns, gross, pre_values, fees, exposures = {}, [], [], [], [], []
+    expected_marks = []
+    seen = set()
+    def mark(label, field, update):
+        nonlocal last, ages
+        raw = prices.get(label, field)
+        ok = np.isfinite(raw) & (raw > 0)
+        age = np.where(ok, 0, ages + 1)
+        past = np.where(ok, raw, last)
+        used = np.where(ok, raw, np.where(age <= MAX_AGE, past, np.nan))
+        if update:
+            last, ages = past, age
+        return raw, used
+    def eq(a, b, key):
+        audit.equal(a, b, name + ':' + key)
+    times = [pd.Timestamp(r['time']) for r in rows]
+    audit.require(all(a < b for a, b in zip(times, times[1:])), name + ': chronological unique rounds')
+    # Require every round of each included day; no silently omitted intraday observations.
+    days = {t.strftime('%Y-%m-%d') for t in times}
+    windows = read(prices.root / 'evaluation_windows.json')
+    audit.require(any(days == set(v) for v in windows.values()), name + ': registered_window_days')
+    labels = [s for s in prices.labels if str(s)[:10] in days]
+    audit.require([pd.Timestamp(r['raw_price_label']) for r in rows] == [pd.Timestamp(s) for s in labels], name + ': full included-day grid')
+    for k, r in enumerate(rows):
+        prefix = str(k) + '.'
+        label = pd.Timestamp(r['raw_price_label'])
+        day = label.strftime('%Y-%m-%d')
+        daylabels = [pd.Timestamp(s) for s in prices.labels if str(s)[:10] == day]
+        rid = daylabels.index(label) + 1
+        eq(r['shares_before'], q, prefix + 'shares_before'); eq(r['cash_before'], c, prefix + 'cash_before')
+        audit.require(r['round_id'] == f'official-{day}-r{rid}', name + ':' + prefix + 'round_id')
+        audit.require(r['time'] == f'{day} {8+rid:02}:30', name + ':' + prefix + 'clock')
+        audit.require(r['cutoff'] == (day + ' 09:09' if rid == 1 else None), name + ':' + prefix + 'cutoff')
+        raw, used = mark(label, 'open', True)
+        eq(r['prices_raw'], raw, prefix + 'raw')
+        held_before = q != 0
+        eq(vector(r['prices_used'])[held_before], used[held_before], prefix + 'used_held')
+        pre = value(c, q, used); eq(r['pre_nav'], pre, prefix + 'pre_nav')
+        d = vector(r['delta'])
+        if d.shape != (n,):
+            raise ValueError('delta dimension mismatch')
+        executed = r['status'] == 'TARGET_EXECUTED'
+        audit.require(executed or np.all(d == 0), name + ':' + prefix + 'hold_zero_delta')
+        if rid != 1:
+            audit.require(not executed and r['target_weights'] is None, name + ':' + prefix + 'intraday_hold')
+        if executed:
+            audit.require(np.isfinite(raw).all() and (raw > 0).all(), name + ':' + prefix + 'execution_all_raw')
+            audit.require(r['target_weights'] is not None, name + ':' + prefix + 'execution_target_present')
+        elif r['target_weights'] is not None:
+            audit.require(r['status'] == 'EXECUTION_MISSING_HOLD'
+                          and not (np.isfinite(raw).all() and (raw > 0).all()),
+                          name + ':' + prefix + 'missing_execution_reason')
+        c, q, g, f = transaction(c, q, d, raw)
+        eq(r['shares'], q, prefix + 'shares'); eq(r['cash'], c, prefix + 'cash')
+        eq(r['gross'], g, prefix + 'gross'); eq(r['fee'], f, prefix + 'fee')
+        audit.require(c >= -ATOL and np.all(q >= -ATOL), name + ':' + prefix + 'nonnegative')
+        post = value(c, q, used)
+        stock = np.zeros(n); held = q != 0
+        stock[held] = q[held] * used[held] / post
+        exposure = float(stock.sum()); eq(r['exposure'], exposure, prefix + 'exposure')
+        eq(stock.sum() + c / post, 1., prefix + 'weights_sum')
+        # Cap is a target constraint; HOLD drift may legitimately exceed it.
+        target = r['target_weights']
+        if target is not None:
+            w = vector(target)
+            audit.require(w.shape == (n,) and np.isfinite(w).all() and np.all(w >= -ATOL)
+                          and np.all(w <= CAP + ATOL) and w.sum() <= 1 + ATOL, name + ':' + prefix + 'target_constraints')
+            eq(r['cash_target'], 1-w.sum(), prefix + 'cash_target')
+            if executed:
+                eq(stock, w, prefix + 'post_fee_target'); eq(c/post, 1-w.sum(), prefix + 'post_fee_cash')
+        if rid == 1:
+            audit.require(day in targets, name + ':' + prefix + 'target_path_day')
+            if day in targets:
+                audit.require((targets[day] is None) == (target is None), name + ':' + prefix + 'target_path_null')
+                if target is not None and targets[day] is not None:
+                    eq(targets[day], target, prefix + 'target_path')
+        final = k == len(rows)-1
+        close_time = day + (' 13:00' if len(daylabels) < 7 else ' 16:00')
+        ep_label = label if final else pd.Timestamp(rows[k+1]['raw_price_label'])
+        ep_time = close_time if final else rows[k+1]['time']
+        audit.require(r['endpoint_time'] == ep_time, name + ':' + prefix + 'endpoint_clock')
+        _, ep_used = mark(ep_label, 'close' if final else 'open', False)
+        eq(vector(r['endpoint_prices'])[held], ep_used[held], prefix + 'endpoint_held')
+        end = value(c, q, ep_used); eq(r['end_nav'], end, prefix + 'end_nav')
+        ret = end/pre-1; eq(r['return'], ret, prefix + 'return')
+        expected_marks.append({'time': ep_time, 'nav': end})
+        points[ep_time] = end
+        if final or str(rows[k+1]['time'])[:10] != day:
+            _, cp = mark(label, 'close', True)
+            cn = value(c, q, cp)
+            expected_marks.append({'time': close_time, 'nav': cn, 'raw_close_label': r['raw_price_label']})
+            points[close_time] = cn
+        returns.append(ret); gross.append(g); pre_values.append(pre); fees.append(f); exposures.append(exposure)
+        seen.add(day)
+    audit.require(set(targets) == seen, name + ': target_path_days')
+    audit.require(len(marks) == len(expected_marks), name + ': marks_count')
+    for k, (a, b) in enumerate(zip(marks, expected_marks)):
+        audit.require(a.get('time') == b['time'] and a.get('raw_close_label') == b.get('raw_close_label'), name + f': mark{k}.labels')
+        eq(a['nav'], b['nav'], f'mark{k}.nav')
+    result = metrics(returns, points, gross, pre_values)
+    result.update(fees=float(sum(fees)), exposure=float(np.mean(exposures)), fee_rate=FEE)
+    for field, v in result.items():
+        eq(summary[field], v, 'summary.' + field)
+    audit.require(summary.get('status') == 'COMPLETE', name + ': summary_status')
+    return {'path': name, 'actual_K': len(rows), 'recomputed': result,
+            'artifact_hashes': {p.name: digest(p) for p in sorted(folder.glob('*.json'))}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=Path(DEFAULT))
+    parser.add_argument('--parquet', type=Path, help='original local parquet override')
+    parser.add_argument('--self-test-only', action='store_true')
+    args = parser.parse_args()
+    audit = Audit()
+    report = {'tolerances': {'absolute': ATOL, 'relative': RTOL},
+              'carry_max_observations': MAX_AGE, 'code_sha256': digest(Path(__file__)),
+              'account_paths': [], 'accounts': [], 'arithmetic_cases': [], 'failures': audit.failures,
+              'maxerrors': audit.maxerrors}
+    try:
+        report['arithmetic_cases'] = arithmetic_cases()
+        if not args.self_test_only:
+            root = args.root.resolve()
+            folders = sorted(p.parent for p in (root / 'accounts').rglob('sealed.json'))
+            report['account_paths'] = [str(p) for p in folders]
+            audit.require(bool(folders), 'no sealed accounts found')
+            parquet = args.parquet or root.parents[1] / 'data/raw/hourly_market_data_2021_2026.parquet'
+            prices = Prices(root, audit, parquet)
+            report['original_parquet_path'] = str(parquet)
+            report['original_parquet_sha256'] = digest(parquet)
+            for folder in folders:
+                try:
+                    report['accounts'].append(check_account(folder, prices, audit))
+                except Exception as exc:
+                    audit.failures.append(str(folder) + ': ' + type(exc).__name__ + ': ' + str(exc))
+    except Exception as exc:
+        audit.failures.append(type(exc).__name__ + ': ' + str(exc))
+    report['passed'] = not audit.failures
+    print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+    return 0 if report['passed'] else 1
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+===== independent_verification_corrected.py SHA256 1116d8f20f622ab8a0d59d68731208269c66c384597a4041ec016388d5135f5d =====
+#!/usr/bin/env python3
+"""Read-only independent sealed-account checker (Python 3.11, numpy, pandas).
+Run locally: python proposal/independent_verification.py --root PROJECT
+Parquet reading additionally needs a pandas parquet backend (pyarrow/fastparquet).
+No project code is imported. JSON goes only to stdout; exit 1 means failure.
+Carry counts valuation observations in this account, matching the sealed contract:
+execution open, prospective endpoint (nonmutating), daily close (mutating).
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import sys
+import numpy as np
+import pandas as pd
+
+DEFAULT = '/Users/soobeenkim/Projects/ICAIF2026/experiments/research_diffolio_stable_v1_20261005'
+ATOL, RTOL, FEE, CAP, INITIAL, MAX_AGE = 1e-7, 1e-9, .001, .3, 1e6, 35
+
+def read(p):
+    return json.loads(p.read_text())
+
+def digest(p):
+    h = hashlib.sha256()
+    with p.open('rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+def vector(x):
+    return np.asarray(x, dtype=float)
+
+def value(c, q, p):
+    held = q != 0
+    if not np.isfinite(p[held]).all():
+        raise ValueError('missing held valuation price')
+    return float(c + np.dot(q[held], p[held]))
+
+def transaction(c, q, d, raw):
+    traded = d != 0
+    if not (np.isfinite(raw[traded]) & (raw[traded] > 0)).all():
+        raise ValueError('trade on unavailable raw price')
+    buy = float(np.dot(np.maximum(d[traded], 0), raw[traded]))
+    sell = float(np.dot(np.maximum(-d[traded], 0), raw[traded]))
+    cost = FEE * (buy + sell)
+    return c - buy + sell - cost, q + d, buy + sell, cost
+
+def metrics(returns, points, gross, pre):
+    rr = vector(returns)
+    nav = vector([INITIAL] + [points[t] for t in sorted(points)])
+    sd = float(rr.std(ddof=1)) if len(rr) > 1 else 0.
+    return {'K': len(rr), 'CR': nav[-1] / INITIAL - 1,
+            'Sharpe': float(42 * rr.mean() / sd) if sd else 0.,
+            'MDD': float(np.max(1 - nav / np.maximum.accumulate(nav))),
+            'turnover': float(np.mean(vector(gross) / vector(pre)))}
+
+def arithmetic_cases():
+    # Synthetic arithmetic only; no model, account or market execution.
+    p = vector([100., 200.]); q = np.zeros(2)
+    c, q, g, f = transaction(INITIAL, q, vector([1000., 0.]), p)
+    assert c == 899900. and f == 100. and value(c, q, p) == 999900.
+    w = q * p / value(c, q, p)
+    assert np.isclose(w[0], 100000 / 999900)
+    c2, q2, g2, f2 = transaction(c, q, np.zeros(2), p)
+    assert c2 == c and np.array_equal(q2, q) and g2 == f2 == 0
+    assert value(INITIAL, np.zeros(2), vector([np.nan, np.nan])) == INITIAL
+    overnight = value(c2, q2, vector([110., 200.]))
+    final = value(c2, q2, vector([105., 200.]))
+    assert overnight == 1009900. and final == 1004900.
+    m = metrics([overnight / INITIAL - 1, final / overnight - 1],
+                {'2025-01-01 16:00': 999900., '2025-01-02 09:30': overnight,
+                 '2025-01-02 16:00': final}, [g, 0], [INITIAL, overnight])
+    assert m['K'] == 2 and np.isclose(m['MDD'], 1 - final / overnight)
+    return ['all_cash', 'initial_fee', 'post_fee_weights', 'HOLD', 'overnight', 'final_close']
+
+class Audit:
+    def __init__(self):
+        self.failures = []
+        self.maxerrors = {}
+    def require(self, ok, key):
+        if not bool(ok):
+            self.failures.append(key)
+    def equal(self, got, expected, key):
+        a, b = vector(got), vector(expected)
+        if a.shape != b.shape:
+            self.failures.append(key + ': shape'); return
+        same_missing = np.array_equal(np.isnan(a), np.isnan(b))
+        finite = np.isfinite(a) & np.isfinite(b)
+        err = float(np.max(np.abs(a[finite] - b[finite]))) if finite.any() else 0.
+        self.maxerrors[key] = max(err, self.maxerrors.get(key, 0.))
+        self.require(same_missing and not np.isinf(a).any() and not np.isinf(b).any()
+                     and np.allclose(a, b, atol=ATOL, rtol=RTOL, equal_nan=True), key)
+
+class Prices:
+    def __init__(self, root, audit, parquet):
+        self.root = root
+        with np.load(root / 'quotes.npz', allow_pickle=False) as z:
+            self.symbols = [str(s) for s in z['symbols']]
+            self.labels = [str(s) for s in z['times']]
+            cached = z['quotes'].copy()
+        with np.load(root / 'features.npz', allow_pickle=False) as z:
+            audit.require(self.symbols == [str(s) for s in z['symbols']], 'symbol_order.features')
+        contract = read(root / 'data_contract.json')
+        audit.require(self.symbols == contract['symbols'], 'symbol_order.contract')
+        self.parquet = parquet
+        audit.require(digest(parquet) == contract['raw_sha256'], 'original_parquet.sha256')
+        raw = pd.read_parquet(parquet, columns=['timestamp_et', 'ticker', 'open', 'high', 'low', 'close', 'volume'])
+        ts = pd.to_datetime(raw['timestamp_et'])
+        if ts.dt.tz is not None:
+            ts = ts.dt.tz_convert('America/New_York').dt.tz_localize(None)
+        raw = raw.assign(timestamp_et=ts)
+        cfg = read(root.parents[1] / 'experiments/model_comparison_v1_20261003/config.json')
+        early = set(cfg['early_close_dates'])
+        raw_days = sorted(ts.dt.strftime('%Y-%m-%d').unique())
+        expected_grid = [pd.Timestamp(d + ' ' + t) for d in raw_days
+                         for t in cfg['core_labels'] if d not in early or t < '13:00']
+        audit.require([pd.Timestamp(t) for t in self.labels] == expected_grid,
+                      'quote_grid.original_calendar')
+        if raw.duplicated(['timestamp_et', 'ticker']).any():
+            raise ValueError('duplicate original timestamp/ticker')
+        index = pd.DatetimeIndex(pd.to_datetime(self.labels))
+        if index.has_duplicates or not index.is_monotonic_increasing:
+            raise ValueError('quote grid must be unique and chronological')
+        self.fields = {}
+        for j, field in enumerate(['open', 'high', 'low', 'close', 'volume']):
+            arr = raw.pivot(index='timestamp_et', columns='ticker', values=field).reindex(index=index, columns=self.symbols).to_numpy(float)
+            audit.equal(cached[:, :, j], arr, 'quotes.original.' + field)
+            self.fields[field] = arr
+        self.positions = {pd.Timestamp(t): i for i, t in enumerate(self.labels)}
+    def get(self, label, field):
+        return self.fields[field][self.positions[pd.Timestamp(label)]].copy()
+
+
+def check_account(folder, prices, audit):
+    name = str(folder)
+    seal = read(folder / 'sealed.json')
+    audit.require(seal.get('status') == 'COMPLETE', name + ': seal')
+    rows, marks, summary = (read(folder / f) for f in ['rounds.json', 'marks.json', 'summary.json'])
+    targets = read(folder / 'target_path.json')
+    if not rows:
+        raise ValueError('empty sealed account')
+    n = len(prices.symbols)
+    c, q = INITIAL, np.zeros(n)
+    last, ages = np.full(n, np.nan), np.zeros(n, dtype=int)
+    points, returns, gross, pre_values, fees, exposures = {}, [], [], [], [], []
+    expected_marks = []
+    seen = set()
+    def mark(label, field, update):
+        nonlocal last, ages
+        raw = prices.get(label, field)
+        ok = np.isfinite(raw) & (raw > 0)
+        age = np.where(ok, 0, ages + 1)
+        past = np.where(ok, raw, last)
+        used = np.where(ok, raw, np.where(age <= MAX_AGE, past, np.nan))
+        if update:
+            last, ages = past, age
+        return raw, used
+    def eq(a, b, key):
+        audit.equal(a, b, name + ':' + key)
+    times = [pd.Timestamp(r['time']) for r in rows]
+    audit.require(all(a < b for a, b in zip(times, times[1:])), name + ': chronological unique rounds')
+    # Require every round of each included day; no silently omitted intraday observations.
+    days = {t.strftime('%Y-%m-%d') for t in times}
+    windows = read(prices.root / 'evaluation_windows.json')
+    audit.require(any(days == set(v) for v in windows.values()), name + ': registered_window_days')
+    labels = [s for s in prices.labels if str(s)[:10] in days]
+    audit.require([pd.Timestamp(r['raw_price_label']) for r in rows] == [pd.Timestamp(s) for s in labels], name + ': full included-day grid')
+    for k, r in enumerate(rows):
+        prefix = str(k) + '.'
+        label = pd.Timestamp(r['raw_price_label'])
+        day = label.strftime('%Y-%m-%d')
+        daylabels = [pd.Timestamp(s) for s in prices.labels if str(s)[:10] == day]
+        rid = daylabels.index(label) + 1
+        eq(r['shares_before'], q, prefix + 'shares_before'); eq(r['cash_before'], c, prefix + 'cash_before')
+        audit.require(r['round_id'] == f'official-{day}-r{rid}', name + ':' + prefix + 'round_id')
+        audit.require(r['time'] == f'{day} {8+rid:02}:30', name + ':' + prefix + 'clock')
+        audit.require(r['cutoff'] == (day + ' 09:09' if rid == 1 else None), name + ':' + prefix + 'cutoff')
+        raw, used = mark(label, 'open', True)
+        eq(r['prices_raw'], raw, prefix + 'raw')
+        held_before = q != 0
+        eq(vector(r['prices_used'])[held_before], used[held_before], prefix + 'used_held')
+        pre = value(c, q, used); eq(r['pre_nav'], pre, prefix + 'pre_nav')
+        d = vector(r['delta'])
+        if d.shape != (n,):
+            raise ValueError('delta dimension mismatch')
+        executed = r['status'] == 'TARGET_EXECUTED'
+        audit.require(executed or np.all(d == 0), name + ':' + prefix + 'hold_zero_delta')
+        if rid != 1:
+            audit.require(not executed and r['target_weights'] is None, name + ':' + prefix + 'intraday_hold')
+        if executed:
+            audit.require(np.isfinite(raw).all() and (raw > 0).all(), name + ':' + prefix + 'execution_all_raw')
+            audit.require(r['target_weights'] is not None, name + ':' + prefix + 'execution_target_present')
+        elif r['target_weights'] is not None:
+            audit.require(r['status'] == 'EXECUTION_MISSING_HOLD'
+                          and not (np.isfinite(raw).all() and (raw > 0).all()),
+                          name + ':' + prefix + 'missing_execution_reason')
+        c, q, g, f = transaction(c, q, d, raw)
+        eq(r['shares'], q, prefix + 'shares'); eq(r['cash'], c, prefix + 'cash')
+        eq(r['gross'], g, prefix + 'gross'); eq(r['fee'], f, prefix + 'fee')
+        audit.require(c >= -ATOL and np.all(q >= -ATOL), name + ':' + prefix + 'nonnegative')
+        post = value(c, q, used)
+        stock = np.zeros(n); held = q != 0
+        stock[held] = q[held] * used[held] / post
+        exposure = float(stock.sum()); eq(r['exposure'], exposure, prefix + 'exposure')
+        eq(stock.sum() + c / post, 1., prefix + 'weights_sum')
+        # Cap is a target constraint; HOLD drift may legitimately exceed it.
+        target = r['target_weights']
+        if target is not None:
+            w = vector(target)
+            audit.require(w.shape == (n,) and np.isfinite(w).all() and np.all(w >= -ATOL)
+                          and np.all(w <= CAP + ATOL) and w.sum() <= 1 + ATOL, name + ':' + prefix + 'target_constraints')
+            eq(r['cash_target'], 1-w.sum(), prefix + 'cash_target')
+            if executed:
+                eq(stock, w, prefix + 'post_fee_target'); eq(c/post, 1-w.sum(), prefix + 'post_fee_cash')
+        if rid == 1:
+            audit.require(day in targets, name + ':' + prefix + 'target_path_day')
+            if day in targets:
+                audit.require((targets[day] is None) == (target is None), name + ':' + prefix + 'target_path_null')
+                if target is not None and targets[day] is not None:
+                    eq(targets[day], target, prefix + 'target_path')
+        final = k == len(rows)-1
+        dayend = final or str(rows[k+1]['time'])[:10] != day
+        close_used = None
+        close_nav = None
+        if dayend:
+            _, close_used = mark(label, 'close', True)
+            close_nav = value(c, q, close_used)
+        close_time = day + (' 13:00' if len(daylabels) < 7 else ' 16:00')
+        ep_label = label if final else pd.Timestamp(rows[k+1]['raw_price_label'])
+        ep_time = close_time if final else rows[k+1]['time']
+        audit.require(r['endpoint_time'] == ep_time, name + ':' + prefix + 'endpoint_clock')
+        ep_used = close_used if final else mark(ep_label, 'open', False)[1]
+        eq(vector(r['endpoint_prices'])[held], ep_used[held], prefix + 'endpoint_held')
+        end = value(c, q, ep_used); eq(r['end_nav'], end, prefix + 'end_nav')
+        ret = end/pre-1; eq(r['return'], ret, prefix + 'return')
+        expected_marks.append({'time': ep_time, 'nav': end})
+        points[ep_time] = end
+        if dayend:
+            cn = close_nav
+            expected_marks.append({'time': close_time, 'nav': cn, 'raw_close_label': r['raw_price_label']})
+            points[close_time] = cn
+        returns.append(ret); gross.append(g); pre_values.append(pre); fees.append(f); exposures.append(exposure)
+        seen.add(day)
+    audit.require(set(targets) == seen, name + ': target_path_days')
+    audit.require(len(marks) == len(expected_marks), name + ': marks_count')
+    for k, (a, b) in enumerate(zip(marks, expected_marks)):
+        audit.require(a.get('time') == b['time'] and a.get('raw_close_label') == b.get('raw_close_label'), name + f': mark{k}.labels')
+        eq(a['nav'], b['nav'], f'mark{k}.nav')
+    result = metrics(returns, points, gross, pre_values)
+    result.update(fees=float(sum(fees)), exposure=float(np.mean(exposures)), fee_rate=FEE)
+    for field, v in result.items():
+        eq(summary[field], v, 'summary.' + field)
+    audit.require(summary.get('status') == 'COMPLETE', name + ': summary_status')
+    return {'path': name, 'actual_K': len(rows), 'recomputed': result,
+            'artifact_hashes': {p.name: digest(p) for p in sorted(folder.glob('*.json'))}}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', type=Path, default=Path(DEFAULT))
+    parser.add_argument('--parquet', type=Path, help='original local parquet override')
+    parser.add_argument('--self-test-only', action='store_true')
+    args = parser.parse_args()
+    audit = Audit()
+    report = {'tolerances': {'absolute': ATOL, 'relative': RTOL},
+              'carry_max_observations': MAX_AGE, 'code_sha256': digest(Path(__file__)),
+              'account_paths': [], 'accounts': [], 'arithmetic_cases': [], 'failures': audit.failures,
+              'maxerrors': audit.maxerrors}
+    try:
+        report['arithmetic_cases'] = arithmetic_cases()
+        if not args.self_test_only:
+            root = args.root.resolve()
+            folders = sorted(p.parent for p in (root / 'accounts').rglob('sealed.json'))
+            report['account_paths'] = [str(p) for p in folders]
+            audit.require(bool(folders), 'no sealed accounts found')
+            parquet = args.parquet or root.parents[1] / 'data/raw/hourly_market_data_2021_2026.parquet'
+            prices = Prices(root, audit, parquet)
+            report['original_parquet_path'] = str(parquet)
+            report['original_parquet_sha256'] = digest(parquet)
+            for folder in folders:
+                try:
+                    report['accounts'].append(check_account(folder, prices, audit))
+                except Exception as exc:
+                    audit.failures.append(str(folder) + ': ' + type(exc).__name__ + ': ' + str(exc))
+    except Exception as exc:
+        audit.failures.append(type(exc).__name__ + ': ' + str(exc))
+    report['passed'] = not audit.failures
+    print(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+    return 0 if report['passed'] else 1
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+===== diagnose_support.py SHA256 2177ebdb34fcd8fcecc1a26f46dbbe2c604b4c991ce1461d2ad9307a112c883c =====
+from pathlib import Path
+import sys,json,time,collections,hashlib
+import numpy as np,pandas as pd
+H=Path('/Users/soobeenkim/Projects/ICAIF2026/experiments/research_diffolio_stable_v1_20261005');sys.path.insert(0,str(H));from common import write,sha,now,Budget
+start=time.monotonic();fit=H/'fits/D_20261004_train2023';completed=json.loads((fit/'completed.json').read_text());sc=completed['scaler'];cfg=json.loads((H/'training_config.json').read_text());z=np.load(H/cfg['D_feature_source']);labels=np.load(H/'labels.npz');yy=labels['target1'];days=z['days'];end=np.concatenate([days[1:],['9999-12-31']]);mask=(days>='2021-01-01')&(days<='2023-12-31')&(end<='2023-12-31')&z['valid']&np.isfinite(yy).all(axis=1)
+mu=yy[mask].mean(0);sd=yy[mask].std(0);sd[sd<1e-6]=1.;assert np.array_equal(mu,np.array(sc['target_mean'])) and np.array_equal(sd,np.array(sc['target_std'])) and int(mask.sum())==sc['train_rows']==749
+q=np.load(H/'quotes.npz');positions=[np.flatnonzero(np.char.startswith(q['times'],str(d)))[0] for d in days];opens=q['quotes'][positions,:,0];expected=opens[1:]/opens[:-1]-1;np.testing.assert_allclose(yy[:-1],expected,atol=0,rtol=0,equal_nan=True)
+# Independent algebra, no network/model execution or random draws.
+beta=np.linspace(1e-4,.02,1000);ab=np.cumprod(1-beta);ts=np.unique(np.linspace(999,0,50).astype(int))[::-1];x0=np.array([-.25,.4]);eps=np.array([.3,-.7]);x=np.sqrt(ab[999])*x0+np.sqrt(1-ab[999])*eps
+for i,t in enumerate(ts):
+ clean=(x-np.sqrt(1-ab[t])*eps)/np.sqrt(ab[t]);x=clean if i==49 else np.sqrt(ab[ts[i+1]])*clean+np.sqrt(1-ab[ts[i+1]])*eps
+err=float(np.max(np.abs(x-x0)));assert err<1e-10
+orig=[];fallback=[];annualrows=json.loads((H/'accounts/D_20261004_2024_annual/rounds.json').read_text());byday=collections.defaultdict(list)
+for r in annualrows:byday[r['time'][:10]].append(r)
+for d,rows in sorted(byday.items()):
+ with np.load(H/'forecasts/D_20261004_train2023'/(d+'.npz')) as f:v=f['samples']
+ assert v.shape==(100,30) and np.isfinite(v).all();normalized=(v-mu)/sd;roundtrip=normalized*sd+mu;assert np.allclose(roundtrip,v,atol=1e-14,rtol=1e-14)
+ first,last=rows[0],rows[-1];detail=first['optimizer'] or {};n=int((v<=-1).sum());flag=detail.get('failure',detail.get('status','none'));row={'date':d,'samples':100,'assets':30,'sample_elements':int(v.size),'nonfinite_elements':int((~np.isfinite(v)).sum()),'invalid_simple_return_elements':n,'invalid_element_fraction':n/v.size,'physical_support_pass':n==0,'r1_status':first['status'],'fallback_reason':flag,'r1_traded':first['gross']>0,'cash_before':first['cash_before'],'cash_after':first['cash'],'cash_fraction_pre_execution':first['cash_before']/first['pre_nav'],'cash_fraction_post_execution':first['cash']/(first['pre_nav']-first['fee']),'stock_exposure_post_execution':first['exposure'],'day_return_including_fee_and_overnight':last['end_nav']/first['pre_nav']-1,'day_gross':sum(r['gross'] for r in rows),'day_fees':sum(r['fee'] for r in rows),'sample_min':float(v.min()),'sample_max':float(v.max()),'normalized_sample_absmax':float(np.abs(normalized).max())};orig.append(row)
+df=pd.DataFrame(orig);df.to_csv(H/'verification/D_seed20261004_2024_support_fallback_by_date.csv',index=False);df.groupby(['physical_support_pass','fallback_reason','r1_status'],dropna=False).agg(days=('date','count'),invalid_elements=('invalid_simple_return_elements','sum'),mean_cash_fraction=('cash_fraction_post_execution','mean'),mean_stock_exposure=('stock_exposure_post_execution','mean'),sum_fees=('day_fees','sum'),sum_gross=('day_gross','sum'),mean_day_return=('day_return_including_fee_and_overnight','mean')).reset_index().to_csv(H/'verification/D_seed20261004_2024_support_fallback_groups.csv',index=False)
+text=(H/'papers/diffolio_v2_2026.txt').read_text();terms=['clip','clipping','winsoriz','truncate','invalid','bankrupt'];termcounts={t:text.lower().count(t) for t in terms}
+l=json.loads((H/'budget_ledger.json').read_text());reserved=l['reserved_ids'];correction={'registered_scientific_changes':cfg['science_changes'],'D_remaining_optional_scientific_changes':max(0,1-cfg['science_changes']['D']),'S_remaining_optional_scientific_changes':max(0,1-cfg['science_changes']['S']),'fit_actual':l['actual']['fits'],'mandatory_remaining_fit_ids':reserved['fits'],'final_fit_ids_protected':[t for t in reserved['fits'] if t.endswith('train2024')],'capacity_after_all_mandatory_fits':12-l['actual']['fits']-len(reserved['fits']),'two_D_development_refits_would_reach_total_attempts':l['actual']['fits']+len(reserved['fits'])+2,'decision':'No additionalDscientific correction: optionalchange alreadyused forfactoravailability and no proven arithmetic/unit/schedule bug. Twofit numericalslots do not override onevariant cap. Ordinary proven implementation errors remain fixable with preserved artifacts and exact review scope; none identified by these checks.'}
+report={'utc':now().isoformat(),'scope':'Pure cache/algebra/source/registeredbudget analysis; model/fit/newforecast/account/worker calls0','target_definition':'RawR1 open_next/open_current -1, fractional simple return, notpercent and notlog/excess','target_label_price_formula_exact':True,'target_scaler_recomputed_from_purged_train_labels_exact':True,'train_rows':int(mask.sum()),'target_mean_range':[float(mu.min()),float(mu.max())],'target_std_range':[float(sd.min()),float(sd.max())],'train_simple_return_minmax':[float(yy[mask].min()),float(yy[mask].max())],'inverse_normalization':'normalized*checkpoint target_std + target_mean, stockaxis30; roundtrip max tolerance1e-14; noexpm1/100factor','paper_units_difference':'Paper predicts assetexcess simple returns. ICAIFresearch raw R1simple plus train-only targetstandardization are registeredadaptations, not originalbenchmark reproduction','schedule':{'beta_start':1e-4,'beta_end':.02,'T':1000,'DDIM_steps':50,'eta':0,'terminal_alpha_bar':float(ab[-1]),'initial_reverse_error_amplification':float(1/np.sqrt(ab[-1])),'oracle_DDIM_reconstruction_maxerror':err,'paper_reference':'Sections3.1/3.2/Eq3.1–3.4,Section5hyperparameters p12'},'loss':'noiseMSE +.05negative rowcosine against estimatedLW pastcorrelation/traincovtarget; clipgrad1; targetinverse isseparate pooledhistoricalfeature scale; no2024financial selection','source_evidence':{'models.py':sha(H/'models.py'),'train.py':sha(H/'train.py'),'predict.py':sha(H/'predict.py'),'training_config.json':sha(H/'training_config.json'),'paper':sha(H/'papers/diffolio_v2_2026.txt')},'paper_invalid_policy':{'search_term_counts':termcounts,'found_explicit_physically_invalid_sample_clipping_or_HOLD_policy':False,'interpretation':'No such rule identified in full cached paper/Algo1 andGOPappendix. Logutilityrequires positiveportfolio wealth; rejectanyindividualsimple-return<=-1 isregisteredlocalconservativeHOLDpolicy, notclaimedauthorrule. Keyword absence alone isnotproof of all possible author implementations; noauthorcodefound.'},'observed_2024_seed1':{'origins':len(df),'invalid_origins':int((~df.physical_support_pass).sum()),'invalid_elements':int(df.invalid_simple_return_elements.sum()),'total_elements':int(df.sample_elements.sum()),'pipeline_CR_including_HOLD':.0749351235893887,'normal_forecast_only_CR':'Notdefined/calculated: wouldrequire distinctregisteredcounterfactualaccount; descriptivegroupmean_day_return is notcausalalpha/norannualCR','HOLD_means':'Keepactualshares/cash, doesnot liquidate toallcash','support_pass_not_predictive_skill':'Numerical/domain validity only; calibration/alpha separate'},'cause_conclusion':'Observed sampling-support/generalization failure; affine units, training scaler, labelmapping and DDIM equations passed these checks. No specific remaining cause established. Error amplification can magnify learned-denoiser error; contribution not empirically separated, no hardware/schedulecausalityclaim','correction_budget':correction}
+write('verification/D_invalid_support_source_diagnosis.json',report);Budget().duration('diagnostic_time',time.monotonic()-start,'D_support_source_units_schedule');print(json.dumps({'unit_scaler_oracle_checks':'PASS','invalid_origins':report['observed_2024_seed1']['invalid_origins'],'terminal_alpha_bar':ab[-1],'inverse_noise_error_amplification':1/np.sqrt(ab[-1]),'correction':correction,'group_summary':pd.read_csv(H/'verification/D_seed20261004_2024_support_fallback_groups.csv').to_dict('records')},ensure_ascii=False))
+
+===== versions/pre_S_durability/train.py SHA256 1f72d54f58a29870be88f192521c52511faae4d0a8c553fd60ce97e680f37324 =====
+"""Registered bounded fits. No evaluation profitability or2025labels used for trainingselection."""
+import sys,time,json,math,argparse,os
+import numpy as np,torch
+from sklearn.covariance import ledoit_wolf
+from common import H,write,sha,Budget,Heavy,now
+from models import Diffolio,STABLE,schedule,sample
+
+def tensors(name,z,mask,device):
+ if name=='D':
+  a=z['asset'];m=z['market'];mu=a[mask].mean(axis=(0,1,2));sd=a[mask].std(axis=(0,1,2));sd[sd<1e-6]=1.;mm=m[mask].mean(axis=(0,1));ms=m[mask].std(axis=(0,1));ms[ms<1e-6]=1.;A=(a-mu)/sd;M=(m-mm)/ms;scale={'asset_mean':mu.tolist(),'asset_std':sd.tolist(),'macro_mean':mm.tolist(),'macro_std':ms.tolist()};return [torch.from_numpy(A).to(device),torch.from_numpy(M).to(device)],scale
+ else:
+  m=z['stable_macro'];c=z['stable_corporate'];mm=m[mask].mean(axis=0);ms=m[mask].std(axis=0);ms[ms<1e-6]=1.;cm=c[mask].mean(axis=(0,1));cs=c[mask].std(axis=(0,1));cs[cs<1e-6]=1.;scale={'macro_mean':mm.tolist(),'macro_std':ms.tolist(),'corp_mean':cm.tolist(),'corp_std':cs.tolist()};return [torch.from_numpy((m-mm)/ms).to(device),torch.from_numpy((c-cm)/cs).to(device)],scale
+
+def fit(name,seed,year,updates=None):
+ assert name in ['D','S'] and seed in [20261004,20261005] and year in [2023,2024] and updates is None,'Unregisteredfitconfiguration'
+ budget=Budget();tag=f'{name}_{seed}_train{year}';folder=H/'fits'/tag
+ if folder.exists():raise FileExistsError('Neverblindresume '+str(folder))
+ start=time.monotonic();budget.use('fits',1,tag);folder.mkdir(parents=True)
+ cfg=json.loads((H/'training_config.json').read_text());feature_source=H/cfg.get(name+'_feature_source','features.npz');z=np.load(feature_source);yfile=np.load(H/'labels.npz');days=z['days'];horizon=1 if name=='D' else 20;end=np.concatenate([days[horizon:],np.repeat('9999-12-31',horizon)]);Y=yfile['target1' if name=='D' else 'path'];mask=(days>='2021-01-01')&(days<=f'{year}-12-31')&(end<=f'{year}-12-31')&z['valid']&np.isfinite(Y).all(axis=tuple(range(1,Y.ndim)))
+ device=torch.device('mps' if torch.backends.mps.is_available() else 'cpu');torch.set_num_threads(4);torch.manual_seed(seed);rng=np.random.default_rng(seed);model=(Diffolio() if name=='D' else STABLE()).to(device)
+ C,sc=tensors(name,z,mask,device);ids=np.flatnonzero(mask);targetmu=Y[mask].mean(axis=0 if name=='D' else (0,1));targetsd=Y[mask].std(axis=0 if name=='D' else (0,1));targetsd[targetsd<1e-6]=1.;YY=torch.tensor((Y-targetmu)/targetsd,dtype=torch.float32,device=device)
+ sc.update(target_mean=targetmu.tolist(),target_std=targetsd.tolist(),max_label_end=str(end[mask][-1]),train_rows=len(ids),feature_fit_maxdate=str(days[mask][-1]),target_scaling='Explicit ICAIF research adaptation, notpaperassertion')
+ corr=None
+ if name=='D':
+  traincov=np.cov(z['history'][mask][:,-1].T,ddof=1);corr=[]
+  for hist in z['history'][:,-63:]:
+   _,delta=ledoit_wolf(hist);cov=(1-delta)*np.cov(hist.T,ddof=1)+delta*traincov;sd=np.sqrt(np.diag(cov));corr.append(cov/np.outer(sd,sd))
+  corr=torch.tensor(np.asarray(corr),dtype=torch.float32,device=device);sc['covariance_target']='LedoitWolf estimateddelta, customtraincov target; intensityformula approximation explicitlynotoriginalsource';sc['traincov']=traincov.tolist()
+ cfg=json.loads((H/'training_config.json').read_text());nsteps=int(updates or (cfg['D_updates'] if name=='D' else math.ceil(len(ids)/cfg['batch'])*cfg['S_epochs']));batch=cfg['batch'];ab=schedule(name,device);opt=torch.optim.AdamW(model.parameters(),lr=1e-4,weight_decay=.01 if name=='D' else 0);initial={k:v.detach().cpu().clone() for k,v in model.state_dict().items()};log=[];write(f'fits/{tag}/started.json',{'utc':now().isoformat(),'pid':os.getpid(),'name':name,'seed':seed,'year':year,'rows':len(ids),'max_label_end':sc['max_label_end'],'steps':nsteps,'batch':batch,'device':str(device),'source_hashes':{'features':sha(feature_source),'labels':sha(H/'labels.npz'),'models':sha(H/'models.py'),'train':sha(__file__),'config':sha(H/'training_config.json')}})
+ with Heavy():
+  try:
+   model.train()
+   for step in range(nsteps):
+    if step%25==0:budget.check_time(extra_seconds=time.monotonic()-start)
+    if time.monotonic()-start>=7140:raise TimeoutError('FIT120MIN')
+    if now().isoformat()>='2026-10-07T09:00:00+00:00':raise TimeoutError('CALENDAR_DEADLINE')
+    ii=rng.choice(ids,size=batch,replace=True);x0=YY[ii];t=torch.randint(0,len(ab),(batch,),device=device);eps=torch.randn_like(x0);a=ab[t].reshape((-1,)+(1,)*(x0.ndim-1));xt=a.sqrt()*x0+(1-a).sqrt()*eps
+    pred,att=model(xt,t,*[c[ii] for c in C]);noise=(pred-eps).square().mean();reg=-torch.nn.functional.cosine_similarity(att,corr[ii],dim=-1).mean() if name=='D' else sum(p.square().sum() for p in model.parameters());loss=noise+(.05 if name=='D' else .001)*reg
+    opt.zero_grad(set_to_none=True);loss.backward();norm=torch.nn.utils.clip_grad_norm_(model.parameters(),1.0);lr=1e-4*min(1.,(step+1)/min(1000,nsteps//10))*max(0.,.5*(1+math.cos(math.pi*max(0,step-1000)/max(1,nsteps-1000))))
+    for pg in opt.param_groups:pg['lr']=lr
+    if not torch.isfinite(loss) or not torch.isfinite(norm):raise FloatingPointError('Nonfinitefit')
+    opt.step()
+    if (step+1)%5000==0:
+     # Durability only: unchanged optimizer updates, data, model and scientific selection.
+     recovery=folder/'recovery_checkpoint.pt';tmp=folder/'recovery_checkpoint.pt.tmp'
+     torch.save({'name':name,'seed':seed,'train_year':year,'step':step+1,'model':{k:v.detach().cpu() for k,v in model.state_dict().items()},'optimizer':opt.state_dict(),'numpy_rng':rng.bit_generator.state,'torch_rng':torch.get_rng_state(),'mps_rng':torch.mps.get_rng_state() if device.type=='mps' else None,'scale':sc,'config':cfg,'source_hashes':json.loads((folder/'started.json').read_text())['source_hashes']},tmp);tmp.replace(recovery)
+     write(f'fits/{tag}/recovery_checkpoint.json',{'step':step+1,'sha256':sha(recovery),'utc':now().isoformat(),'purpose':'durability only; no evaluation-driven selection'})
+    if step%100==0 or step==nsteps-1:
+     log.append({'step':step+1,'noise_mse':float(noise.detach().cpu()),'regularizer':float(reg.detach().cpu()),'total_loss':float(loss.detach().cpu()),'gradient_norm':float(norm.detach().cpu()),'lr':lr,'seconds':time.monotonic()-start});write(f'fits/{tag}/training_log.json',log)
+   budget.check_time(extra_seconds=time.monotonic()-start)
+   change=sum(float((v.cpu()-initial[k]).square().sum()) for k,v in model.state_dict().items());torch.save({'name':name,'seed':seed,'train_year':year,'model':{k:v.cpu() for k,v in model.state_dict().items()},'scale':sc,'config':cfg},folder/'checkpoint.pt');write(f'fits/{tag}/completed.json',{'steps':nsteps,'effective_epochs':nsteps*batch/len(ids),'parameter_change_l2':math.sqrt(change),'parameter_count':sum(p.numel() for p in model.parameters()),'seconds':time.monotonic()-start,'checkpoint_sha256':sha(folder/'checkpoint.pt'),'scaler':sc,'device':str(device),'status':'COMPLETE'});print(tag,'COMPLETE',nsteps,'seconds',time.monotonic()-start,flush=True)
+  except BaseException as exc:
+   torch.save({'model':{k:v.cpu() for k,v in model.state_dict().items()},'step':step if 'step' in locals() else 0},folder/'failed_checkpoint.pt');write(f'fits/{tag}/failure.json',{'error':repr(exc),'seconds':time.monotonic()-start});raise
+  finally:budget.duration('fit_time',time.monotonic()-start,tag)
+
+if __name__=='__main__':
+ p=argparse.ArgumentParser();p.add_argument('model',choices=['D','S']);p.add_argument('seed',type=int);p.add_argument('year',type=int);args=p.parse_args();fit(args.model,args.seed,args.year)
+
+===== versions/pre_weight_sum_roundoff/agent.py SHA256 d7e3580a3db82edff5fc7c37aeb7e1e5674113b4350a4f9f6c46f04975a46c6e =====
+"""Local shared agent. No external submissions, credentials or financial LLM."""
+import json,hashlib
+import numpy as np
+from jsonschema import Draft202012Validator
+from common import H,R,write
+SCHEMA=json.loads((R/'vendor/starter-kit/schemas/decision.schema.json').read_text())
+SYMBOLS=json.loads((R/'vendor/starter-kit/schedule.json').read_text())['symbols']
+VALIDATOR=Draft202012Validator(SCHEMA)
+def constrained(w):
+ w=np.asarray(w,float)
+ if w.shape!=(30,) or not np.isfinite(w).all() or w.min()<-1e-10 or w.max()>.3+1e-10 or w.sum()>1+1e-10:raise ValueError('Invalidconstrainedweights')
+ # SLSQP floating tolerances only; never repair material violations.
+ return np.floor(np.clip(w,0,.3)*1e12)/1e12
+def decision(tag,round_id,weights):
+ w=constrained(weights);x={'submission_type':'decision','team_id':'LOCAL_RESEARCH_ONLY','team_token':'FAKE_LOCAL_ONLY','phase':'official','round_id':round_id,'weights':dict(zip(SYMBOLS,w.tolist()))}
+ VALIDATOR.validate(x);assert sum(x['weights'].values())<=1+1e-14
+ write('accounts/'+tag+'/decisions/'+round_id+'.json',x)
+ return w
+
+===== rounding_recovery.py SHA256 18e628467406bb716977f34f84e2fa152381dad47419e34468fee798ff392a2e =====
+from pathlib import Path
+import json,sys,shutil,importlib.util,datetime
+import numpy as np
+H=Path('/Users/soobeenkim/Projects/ICAIF2026/experiments/research_diffolio_stable_v1_20261005')
+sys.path.insert(0,str(H))
+from common import write,sha,now,Budget
+archive=H/'versions/pre_weight_sum_roundoff';archive.mkdir(exist_ok=True)
+for n in ['agent.py','study.py','finalize.py']:
+ assert not (archive/n).exists();shutil.copy2(H/n,archive/n)
+oldhash=sha(H/'agent.py')
+s=(H/'agent.py').read_text();old=' return np.floor(np.clip(w,0,.3)*1e12)/1e12'
+new=''' out=np.floor(np.clip(w,0,.3)*1e12)/1e12
+ # Remove only the already accepted SLSQP roundoff excess, in decimal ticks.
+ # This leaves every previously schema-valid target unchanged; material errors
+ # still fail above. It never clips model samples or changes a financial gate.
+ total=sum(out.tolist())
+ if total>1+1e-14:
+  k=int(np.argmax(out));ticks=int(np.ceil((total-1)*1e12))+1
+  assert ticks<=102, 'Materialweightrepairforbidden'
+  out[k]=max(0.,out[k]-ticks/1e12)
+ assert sum(out.tolist())<=1+1e-14
+ return out'''
+assert s.count(old)==1
+(H/'agent.py').write_text(s.replace(old,new))
+def load(n,p):
+ spec=importlib.util.spec_from_file_location(n,p);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+oldagent=load('old_rounding_agent',archive/'agent.py');newagent=load('new_rounding_agent',H/'agent.py')
+records={};checked=0
+for p in sorted((H/'accounts').glob('*/sealed.json')):
+ seal=json.loads(p.read_text());assert seal['identity']['agent']==oldhash
+ assert all(sha(p.parent/n)==v for n,v in seal['artifact_hashes'].items())
+ for w in json.loads((p.parent/'target_path.json').read_text()).values():
+  if w is None:continue
+  assert sum(w)<=1+1e-14
+  assert np.array_equal(oldagent.constrained(w),newagent.constrained(w));checked+=1
+ records[p.parent.name]={'seal_sha256':sha(p),'artifact_hashes_verified':True,'old_vs_new_constraint_equal_for_all_sealed_targets':True}
+write('verification/agent_roundoff_cache_compatibility.json',{'passed':True,'old_agent_sha256':oldhash,'new_agent_sha256':sha(H/'agent.py'),'old_source':'versions/pre_weight_sum_roundoff/agent.py','targets_checked':checked,'accounts':records,'scope':'Only these exact pre-amendment seals. Original identities/seals unchanged. New targets use new agent hash. No forecast/fit compatibility exception.'})
+# Register exact legacy seals rather than silently changing their identities.
+p=H/'study.py';s=p.read_text();old="  for key,file in [('engine','engine.py'),('allocator','allocators.py'),('agent','agent.py'),('quotes','quotes.npz'),('features','features.npz')]:assert identity[key]==sha(H/file),'CACHE_CODE_OR_DATA_MISMATCH'"
+new="""  for key,file in [('engine','engine.py'),('allocator','allocators.py'),('agent','agent.py'),('quotes','quotes.npz'),('features','features.npz')]:
+   if identity[key]==sha(H/file):continue
+   assert key=='agent','CACHE_CODE_OR_DATA_MISMATCH'
+   compat=read(H/'verification/agent_roundoff_cache_compatibility.json')
+   assert compat['passed'] and compat['old_agent_sha256']==identity[key] and compat['new_agent_sha256']==sha(H/file)
+   assert compat['accounts'][tag]['seal_sha256']==sha(p/'sealed.json'),'EXACT_LEGACY_SEAL_REQUIRED'
+   log_event('explicit_roundoff_compatible_account',tag=tag,compatibility_sha256=sha(H/'verification/agent_roundoff_cache_compatibility.json'))"""
+assert s.count(old)==1;s=s.replace(old,new)
+s=s.replace("'totalplannedfitattempts':10,","'failed_roundoff_account_attempts':1,'totalplannedaccountattempts_including_roundoff_failure':123,'totalplannedfitattempts':10,")
+s=s.replace("FILES=['features_factor_asof.npz'","FILES=['verification/agent_roundoff_cache_compatibility.json','rounding_recovery.py','features_factor_asof.npz'")
+p.write_text(s)
+# Diagnose the single failed date with the existing forecast, no new origin.
+from allocators import bl
+z=np.load(H/'features.npz');d='2024-02-05';j=list(z['days']).index(d)
+sample=np.load(H/'forecasts/S_20261004_train2023'/f'{d}.npz')['samples']
+# allocators imported the amended agent; reproduce old function on raw solver
+# output by temporarily substituting its validator.
+import allocators
+allocators.validate=oldagent.constrained
+w,detail=allocators.bl(sample,z['history'][j]);oldw=oldagent.constrained(oldagent.constrained(w));fixed=newagent.constrained(w)
+assert sum(oldw.tolist())>1+1e-14
+assert sum(fixed.tolist())<=1+1e-14 and np.max(np.abs(fixed-w))<=1.02e-10
+assert fixed.min()>=0 and fixed.max()<=.3
+# Meaningful edge fixtures, no portfolio engine and no fit/origin counters.
+for bad in [np.full(30,.1),np.r_[.30001,np.zeros(29)],np.r_[-.00001,np.zeros(29)],np.full(30,np.nan)]:
+ try:newagent.constrained(bad)
+ except ValueError:pass
+ else:raise AssertionError('Materialinvalidaccepted')
+for good in [np.zeros(30),np.full(30,1/30),np.r_[.3,.3,.3,.1,np.zeros(26)]]:
+ assert np.array_equal(oldagent.constrained(good),newagent.constrained(good))
+failed=H/'accounts/S_20261004_2024_annual';dest=archive/'failed_accounts/S_20261004_2024_annual_attempt1';dest.parent.mkdir(exist_ok=True)
+assert failed.exists() and not (failed/'sealed.json').exists() and not dest.exists()
+snapshot={str(p.relative_to(failed)):sha(p) for p in failed.rglob('*') if p.is_file()}
+events=[json.loads(x) for x in (H/'study_events.jsonl').read_text().splitlines()]
+start=next(e['utc'] for e in reversed(events) if e['kind']=='account_completed' and e['tag']=='D_20261005_2024_10')
+# Exact account start is in status transitions only; use last preceding completed
+# event through failure as a conservative upper bound including S fit/inference.
+end=json.loads((H/'study_failures.json').read_text())[0]['utc']
+seconds=(datetime.datetime.fromisoformat(end)-datetime.datetime.fromisoformat(start)).total_seconds()
+Budget().duration('failed_account_time',seconds,'S_20261004_2024_annual_attempt1 conservative preceding completed account -> failure (includes alreadycharged S fit/inference)')
+shutil.move(str(failed),str(dest));assert snapshot=={str(p.relative_to(dest)):sha(p) for p in dest.rglob('*') if p.is_file()}
+write('verification/S_weight_roundoff_recovery.json',{'utc':now().isoformat(),'failed_date':d,'raw_accepted_weight_sum':sum(w.tolist()),'failed_decision_sum':sum(oldw.tolist()),'fixed_weight_sum':sum(fixed.tolist()),'maximum_weight_change':float(np.max(np.abs(fixed-w))),'reason':'SLSQP equality excess 1.9e-11 survives decimal floor; input tolerance1e-10 differed from final1e-14 assertion','fix':'only accepted roundoff excess subtract from largest component in 1e-12 ticks; original material rejection retained','scientific_variant':False,'model_samples_loss_parameters_unchanged':True,'cached_forecast_sha256':sha(H/'forecasts/S_20261004_train2023'/f'{d}.npz'),'existing_sealed_targets_checked':checked,'existing_sealed_accounts':len(records),'old_failed_account':str(dest.relative_to(H)),'old_failed_artifact_hashes':snapshot,'failed_time_conservative_charged_seconds':seconds,'failed_attempt_refunded':False,'new_account_retry_will_count':True,'fit_and_forecast_rerun':False,'final_workers_remaining':2,'verification':'material violation fixtures reject; previously valid targets byte-equal; exact legacy seals whitelisted; independent final account audit and reviewer still required'})
+shutil.copy2('/tmp/ds_rounding_recovery.py',H/'rounding_recovery.py')
+# Ensure final independent packet includes actual old and amended sources.
+p=H/'finalize.py';s=p.read_text();s=s.replace("'versions/pre_S_durability/train.py','finalize.py'","'versions/pre_S_durability/train.py','versions/pre_weight_sum_roundoff/agent.py','rounding_recovery.py','finalize.py'")
+s=s.replace("'independent_account_audit':read(H/'independent_verification_report.json')","'weight_roundoff_recovery':read(H/'verification/S_weight_roundoff_recovery.json'),'agent_roundoff_legacy_compatibility':read(H/'verification/agent_roundoff_cache_compatibility.json'),'independent_account_audit':read(H/'independent_verification_report.json')")
+p.write_text(s)
+for n in ['agent.py','study.py','finalize.py','rounding_recovery.py']:compile((H/n).read_text(),str(H/n),'exec')
+print(json.dumps({'diagnosis':'SLSQP floating equality excess','old_sum':sum(oldw.tolist()),'fixed_sum':sum(fixed.tolist()),'max_change':float(np.max(np.abs(fixed-w))),'exact_prior_seals':len(records),'targets_checked':checked,'failed_attempt_preserved':True,'budget_actual':json.loads((H/'budget_ledger.json').read_text())['actual']},ensure_ascii=False))
+
+===== finalize.py SHA256 a1c8b4a81e1c00e43d33425a09346deef64046203169adec61842dcbe8dd91d9 =====
+"""Final local verification, two reserved existingRuflo reviews, and Korean report."""
+import os,sys,json,time,subprocess,hashlib,fcntl,datetime,platform,importlib.metadata
+from pathlib import Path
+import numpy as np,pandas as pd
+from common import H,R,write,sha,now,Budget
+SEEDS=[20261004,20261005]
+def read(p):return json.loads(Path(p).read_text())
+def table(df,columns):
+ if df.empty:return '(결과 없음)'
+ def value(x):
+  if pd.isna(x):return '—'
+  if isinstance(x,(float,np.floating)):return f'{x:.6f}'
+  return str(x)
+ return '| '+' | '.join(columns)+' |\n| '+' | '.join(['---']*len(columns))+' |\n'+'\n'.join('| '+' | '.join(value(r[c]) for c in columns)+' |' for _,r in df.iterrows())
+def environment():
+ import torch
+ write('environment_lock.json',{'utc':now().isoformat(),'python':sys.version,'python_executable':sys.executable,'platform':platform.platform(),'machine':platform.machine(),'cpu_count':os.cpu_count(),'MPS_available_in_actual_environment':torch.backends.mps.is_available(),'torch_threads_for_science':4,'packages':{p:importlib.metadata.version(p) for p in ['torch','numpy','pandas','scipy','scikit-learn','pyarrow','jsonschema','matplotlib']},'isolated_extra_deps':'deps/PyMuPDF1.28.2,openpyxl3.1.5','network':'Freehistorical data alreadyacquired; no paidkeys/livefeeds/financialLLM','browser':'web search tool, no Safari/Chrome GUI'})
+
+def flow_example():
+ z=np.load(H/'features.npz');out={}
+ for n in ['D','S']:
+  p=H/'accounts'/f'{n}_{SEEDS[0]}_2025_annual/rounds.json'
+  if not p.exists():continue
+  rows=read(p);r=rows[0];d=r['time'][:10];j=list(z['days']).index(d);samples=np.load(H/'forecasts'/f'{n}_{SEEDS[0]}_train2024'/(d+'.npz'))['samples'];first=samples if n=='D' else np.expm1(samples[:,0]);native=samples if n=='D' else np.expm1(samples.sum(axis=1));context={'asset_shape':[1,*z['asset'][j].shape],'macro_shape':[1,*z['market'][j].shape]} if n=='D' else {'macro_shape':[1,*z['stable_macro'][j].shape],'corporate_shape':[1,*z['stable_corporate'][j].shape]}
+  out[n]={'date':d,'cutoff':d+' 09:09 ET','last_complete_price_day':str(z['days'][j-1]),'last_known_R1_interval':[str(z['days'][j-2]),str(z['days'][j-1])],'D_input_history_start':str(z['days'][max(0,j-63)]),'context_shapes':context,'sample_shape':list(samples.shape),'past_raw_values_first4':dict(zip(z['symbols'][:4],z['lastclose'][j,:4].tolist())),'native_forecast_mean':dict(zip(z['symbols'],native.mean(axis=0).tolist())),'native_forecast_std':dict(zip(z['symbols'],native.std(axis=0,ddof=1).tolist())),'common_firststep_forecast_mean':dict(zip(z['symbols'],first.mean(axis=0).tolist())),'stock_weights':dict(zip(z['symbols'],r['target_weights'] or [None]*30)),'cash_target':r['cash_target'],'delta_shares':dict(zip(z['symbols'],r['delta'])),'gross':r['gross'],'fee':r['fee'],'cash_after':r['cash'],'end_nav_first_R1_period':r['end_nav'],'end_nav_until_next_R1':next(x['end_nav'] for x in rows if x['round_id']==f'official-{d}-r7'),'intraday_HOLD_gross':sum(x['gross'] for x in rows[1:7]),'all_weights_actual':True}
+  held=np.asarray(r['shares'],float);used=np.asarray(r['prices_used'],float);postnav=r['pre_nav']-r['fee'];actual=np.where(held!=0,held*used/postnav,0.)
+  out[n].update(actual_post_fee_stock_weights=dict(zip(z['symbols'],actual.tolist())),actual_cash_weight=r['cash']/postnav,actual_status=r['status'],target_available=r['target_weights'] is not None,forecast_quality_context='See support_fallback_by_date_'+str(2025)+'.csv; invalidoutput wholeHOLD doesnotmeanallcash oromitteddate',example_scope='Firstactual2025R1 evenifHOLD; None target isnotanallzeroTARGET')
+ write('actual_flow_example.json',out);return out
+
+def missing_execution_case():
+ # Two controlled omissions; original quote data remains unchanged.
+ import engine,agent
+ days=read(H/'evaluation_windows.json')['operations_2024_two_days']
+ for sub,tag,missingday in [('missing_execution_fixture','TEST_MISSING_EXECUTION_14',0),('missing_held_overnight_fixture','TEST_MISSING_HELD_OVERNIGHT_14',1)]:
+  root=H/'verification'/sub;folder=root/'accounts'/tag
+  if (folder/'sealed.json').exists():continue
+  root.mkdir(parents=True,exist_ok=True)
+  with np.load(H/'quotes.npz') as z:payload={k:z[k].copy() for k in z.files}
+  row=int(np.flatnonzero(np.char.startswith(payload['times'],days[missingday]))[0]);original=float(payload['quotes'][row,0,0]);payload['quotes'][row,0,0]=np.nan;np.savez_compressed(root/'quotes.npz',**payload)
+  for n in ['features.npz','allocators.py','agent.py']:
+   if not (root/n).exists():(root/n).symlink_to(H/n)
+  original_h=engine.H;original_write=engine.write;agent_write=agent.write
+  def fixturewrite(rel,obj):
+   dest=root/rel;dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text(json.dumps(obj,ensure_ascii=False,indent=2,allow_nan=False,default=str)+'\n')
+  engine.H=root;engine.write=fixturewrite;agent.write=fixturewrite
+  try:engine.account(tag,days,model='B2')
+  finally:engine.H=original_h;engine.write=original_write;agent.write=agent_write
+  rows=read(folder/'rounds.json');r=rows[missingday*7]
+  assert r['status']=='EXECUTION_MISSING_HOLD' and r['gross']==r['fee']==0
+  assert r['cash']==r['cash_before'] and r['shares']==r['shares_before']
+  for a,b in zip(rows,rows[1:]):assert abs(a['end_nav']-b['pre_nav'])<1e-7
+  if missingday==0:assert r['cash']==1e6 and all(x==0 for x in r['shares']) and rows[7]['status']=='TARGET_EXECUTED'
+  else:assert rows[0]['status']=='TARGET_EXECUTED' and r['shares'][0]>0
+  write('verification/'+sub+'/fixture.json',{'scope':'Controlled omission of ONE historical execution open; notfinancialcomparison','days':days,'row':row,'symbol_index':0,'symbol':str(payload['symbols'][0]),'field_index':0,'original_price':original,'replacement':None,'original_quotes_sha256':sha(H/'quotes.npz'),'fixture_quotes_sha256':sha(root/'quotes.npz'),'account':str(folder),'new_account_attempts':1,'missingday_index':missingday,'missing_round_preserves_shares_and_cash':True,'consecutive_endpoint_pre_nav_equal':True,'original_quotes_unchanged':True})
+
+def core_source_packet():
+ names=['models.py','train.py','prepare_data.py','build_factor_asof.py','predict.py','allocators.py','agent.py','engine.py','common.py','study.py','analysis_results.py','audit_all.py','independent_verification.py','independent_verification_corrected.py','diagnose_support.py','versions/pre_S_durability/train.py','versions/pre_weight_sum_roundoff/agent.py','rounding_recovery.py','finalize.py'];parts=[]
+ for n in names:parts.append('\n===== '+n+' SHA256 '+sha(H/n)+' =====\n'+(H/n).read_text())
+ parts.append('\n===== originalfeeledger =====\n'+(R/'experiments/model_comparison_v1_20261003/ledger.py').read_text());(H/'reviews/final_sources.txt').write_text(''.join(parts))
+
+def final_reviews():
+ core_source_packet();fit_summary={}
+ for p in (H/'fits').glob('*/completed.json'):
+  c=read(p);logs=read(p.parent/'training_log.json');fit_summary[p.parent.name]={'completed':c,'first_loss':logs[0],'last_loss':logs[-1],'minimum_noise_MSE':min(x['noise_mse'] for x in logs),'started_source_hashes':read(p.parent/'started.json')['source_hashes'],'source_sha256':read(p.parent/'started.json')['source_hashes']['train'],'current_train_source_sha256':sha(H/'train.py'),'lineage_note':'Ddevelopment actualsource predates S-onlydurability interval500; archivedpre_S_durability/train.py; D math unchanged. Use startedhashes ratherthancurrentfile foractualfitidentity.','training_log_sha256':sha(p.parent/'training_log.json')}
+ write('reviews/final_fit_summary.json',fit_summary)
+ (H/'reviews/final_results.txt').write_text(''.join('\n=== '+n+' ===\n'+(H/n).read_text() for n in ['annual_comparison.csv','window_comparison.csv','rank_comparison.csv','short_window_rank_summary.csv','ablation.csv','prediction_diagnostic_summary.csv','support_fallback_summary.csv']))
+ write('reviews/final_verification_packet.json',{'development_core_cost_review_2024':read(H/'verification/development_core_cost_review_2024.json'),'development_core_cost_review_2025':read(H/'verification/development_core_cost_review_2025.json'),'time_accounting':__import__('analysis_results').time_accounting(),'weight_roundoff_recovery':read(H/'verification/S_weight_roundoff_recovery.json'),'agent_roundoff_legacy_compatibility':read(H/'verification/agent_roundoff_cache_compatibility.json'),'independent_account_audit':read(H/'independent_verification_report.json'),'causality':read(H/'causality_verification.json'),'availability':read(H/'availability_and_purge_verification.json'),'operations':read(H/'operations_verification.json'),'preservation':read(H/'preservation_check.json'),'factor_availability':read(H/'factor_availability_report.json'),'information_time_correction':read(H/'factor_availability_correction_started.json'),'model_output_validity_2024':read(H/'model_validity_2024.json'),'model_output_validity_2025':read(H/'model_validity_2025.json'),'D_support_source_diagnosis':read(H/'verification/D_invalid_support_source_diagnosis.json'),'core_scope':read(H/'reviews/review_scope.json'),'temporal_close_carry_amendment':read(H/'reviews/temporal_close_carry_amendment.json'),'recovery_diagnosis':read(H/'recovery_diagnosis_20261005.json')})
+ budget=Budget()
+ for role in ['core_review','financial_review']:budget.use('workers',1,'ds_final_review_20261005/'+role)
+ write('reviews/final_budget_snapshot.json',read(H/'budget_ledger.json'))
+ names=['reviews/final_sources.txt','reviews/papers_combined.txt','paper_to_code_matrix.csv','reviews/final_fit_summary.json','reviews/final_results.txt','reviews/final_verification_packet.json','training_config.json','data_contract.json','prediction_and_execution_contract.json','freeze_manifest.json','reviews/final_budget_snapshot.json']
+ packet={'research_id':'research_diffolio_stable_v1_20261005','scope':'Full equations/source/matrix plus actualfit/sample diagnostics and financial/causality/independent arithmetic results. Readonly review; no rerun or privatefiles/network. Publicmethodsource and aggregate auditonly.','hashes':{n:sha(H/n) for n in names},'frozen2025evaluation':True,'not_original_benchmark_reproduction':True};write('reviews/final_packet.json',packet)
+ inputs={Path(n).name:str((H/n).relative_to(R)) for n in names};inputs['packet.json']=str((H/'reviews/final_packet.json').relative_to(R))
+ tasks=[]
+ for role,description in [('core_review','Review two papers core equations and paper_to_code_matrix against CURRENT source; sourceattention dimensions, DDIM schedule/loss/corr, conditionalUNet/macro/fullgate/productjoint assumption, recursiveKalman/normalization/BL equations, horizon/timestamps/purge/fit quantity/loss/samples. Check targetnormalization and resource-adaptation disclosure; do notrequireoriginaldataresults or profitability. Specifically identify actualblocking core/numerical/leakageerrors vs disclosed adaptation/uncertainty. Fullpapers andfit summaryprovided. Also inspect durability-only checkpoint writes and unknown-process-exit recovery fit/time accounting. Prior budgetguard approval isnotalone fullcoreapproval.'),('financial_review','Independently review CURRENT source/actualaggregates: cash/shares/initialfee/HOLD/overnight/finalclose/earlycalendar metrics4/rankscandidategroups, cost0fixedtargets/matchedexposure/ensemble, causal-isolationtest scope, final freeze and2025 no retuning, allaccount original independentcheckerhash/provenance, rootamended close-before-overnight chronology and TWO missingexecution fixtures plus archived accounts, maxerrors, restart/duplicate/full30schema, worker/fits/time caps. No actualrawreplay claim frompacket. Numerical/domain failures mustnotbe approved asvalidnormalmodeloutput. Distinguish completedaccounting/fallback-aware strategycomparison from invalidgenerative samples and unverifiedadoption. Checkphysical-invaliddates/HOLDcashshares, no hiddenclip/drop and adapter-only ensemblefeasibility distinction. No realserverreadyclaim.')]:
+  tasks.append({'id':role,'role':'reviewer','description':description+' Return approve ifno blockingerrors or reject withspecificfile/line/evidence. Record actual scope andinputdigest.','inputs':inputs,'depends_on':[],'timeout_seconds':900})
+ spec={'id':'ds_final_review_20261005','reasons':['independent_review'],'max_workers':2,'max_elapsed_seconds':1000,'uses_stress_for_tuning':False,'tasks':tasks};write('reviews/final_bundle.json',spec)
+ env=os.environ.copy();env['PATH']='/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS:'+env.get('PATH','')
+ with (H/'reviews/final_worker_stdout.log').open('x') as f:
+  proc=subprocess.run([sys.executable,str(R/'scripts/research_orchestrate.py'),'run','--spec',str(H/'reviews/final_bundle.json')],env=env,cwd=R,stdout=f,stderr=subprocess.STDOUT,timeout=1050)
+ results={}
+ for role in ['core_review','financial_review']:
+  q=R/'orchestration/ruflo/runs/ds_final_review_20261005/workers'/role/'execution.json'
+  if not q.exists():results[role]={'decision':'missing','returncode':proc.returncode};continue
+  e=read(q);budget.duration('worker_time',e['elapsed_seconds'],'ds_final_review_20261005/'+role);write('reviews/final_'+role+'.json',e);assert e['input_digest']==e['result']['reviewed_artifact_digest'];results[role]=e['result']
+ assert all(sha(H/n)==v for n,v in packet['hashes'].items()),'REVIEWED_ARTIFACT_CHANGED'
+ write('reviews/final_review_results.json',results);return results
+
+def preservation():
+ x=read(H/'protected_manifest.json');changed=[];missing=[]
+ for n,digest in x['files'].items():
+  p=R/n
+  if not p.exists():missing.append(n)
+  elif sha(p)!=digest:changed.append(n)
+ write('preservation_check.json',{'utc':now().isoformat(),'protected_files_checked':len(x['files']),'changed_protected_files':changed,'missing_protected_files':missing,'raw_sha256':sha(R/'data/raw/hourly_market_data_2021_2026.parquet'),'passed':not changed and not missing});assert not changed and not missing
+
+def report(complete,reviews):
+ annual=pd.read_csv(H/'annual_comparison.csv');ranks=pd.read_csv(H/'short_window_rank_summary.csv');diag=pd.read_csv(H/'prediction_diagnostic_summary.csv');ab=pd.read_csv(H/'ablation.csv');flow=read(H/'actual_flow_example.json');audit=read(H/'independent_verification_report.json');actual=read(H/'budget_ledger.json')['actual'];fitrows=[]
+ for p in sorted((H/'fits').glob('*/completed.json')):
+  c=read(p);fitrows.append({'fit':p.parent.name,'rows':c['scaler']['train_rows'],'steps':c['steps'],'effective_epochs':c['effective_epochs'],'seconds':c['seconds'],'parameter_change_L2':c['parameter_change_l2']})
+ fits=pd.DataFrame(fitrows)
+ numerical=[x for yr in [2024,2025] for x in read(H/f'model_validity_{yr}.json')['model_results']];all_numeric=bool(numerical) and all(x['model_numeric_domain_pass'] for x in numerical)
+ text='# Diffolio·STABLE 논문 핵심 방법의 자체 구현 및 ICAIF 적용 비교\n\n작성 시각: '+now().astimezone(datetime.timezone(datetime.timedelta(hours=9))).isoformat()+' KST\n\n'+('실제 안전fallback정책 계좌의 기본 금융 비교 실행·검산 완료.' if complete else '부분 완료 또는 검토 차단. status와 독립 리뷰의 미해결 사항을 확인한다.')+' 논문 원형 데이터의 성과 완전 재현이 아니다. 실전 운영 준비 완료를 의미하지 않는다.\n\n'
+ text+='생성모델의 수치·물리유효성 전체 통과='+str(all_numeric)+'. 예측 유효성 실패 모델='+str([str(x["year"])+"/"+x["model"]+"/"+str(x["seed"]) for x in numerical if not x["model_numeric_domain_pass"]])+'. 회계 검산을 생성 샘플 유효성 승인으로 읽으면 안 된다.\n\n'
+ text+='## 구현·입출력과 변경\n\nDiffolio는 63일 수익률·10개 자산 특성 및 8개 macro에서 자산 cross-attention→시장 self-attention으로 잡음을 예측하고 DDIM50/100개 공동 수익률 샘플을 생성한다. GOP가 비용과 long-only·30% cap·현금을 고려해 비중을 결정한다. STABLE은 5종 거시 proxy와 재귀 Kalman 기업 조건에서 조건부 UNet의 macro/full 잡음과 학습 gate를 결합해 DDIM30/50개 20일 log 경로를 생성한다. 누적 simple return view와 prior를 Black–Litterman으로 결합해 제약 Sharpe 배분한다. STABLE은 조건부 종목 독립 생성이며 학습된 cross-asset joint coupling을 주장하지 않는다.\n\n원문의 미상 UNet/Kalman/schedule 세부는 등록한 자체 선택이다. ICAIF R1→R1 target, 일별 갱신·장중 실제 수량 HOLD, 종목별 target 정규화, Diffolio batch32(원문1024; 별도 자원 표4096), covariance intensity 근사 및 shrinkage, cash/cap, 0.1% fee를 적용했다. 원문 Diffolio100000 update와 STABLE200 epoch는 완료 로그로 확인한다. 문헌 결과는 Diffolio 비용 후 Table4 Ret≠CR·monthly one-wayTO≠round buy+sellTO; STABLE 원문 Sharpe1.85/MDD7.82%에 미확인 CR/TO/비용을 채우지 않는다.\n\n'
+ text+='## 환경·학습 실사용\n\n환경은 environment_lock.json, 입력·데이터·출처는 data_contract.json/history_provenance.json, 상세 수식 연결은 paper_to_code_matrix.csv에 보존했다.\n\n'+table(fits,list(fits.columns))+'\n\n'
+ text+='## 연간 실제 성과와 두 seed\n\nCR는 누적수익률, MDD는 양의 최대 낙폭, turnover는 라운드 평균 buy+sell/B다. 2025는 설정 동결 후 역사 평가이며 이전 연구에서 본 구간이라 완전 독립 holdout이 아니다.\n\n'+table(annual,['year','candidate','seed','CR','Sharpe','MDD','turnover','fees','exposure'])+'\n\n'
+ text+='## 네 단기 창 순위\n\n같은 seed·창·후보 집합에서 동률 평균 순위 후 네 지표 평균을 계산했다. 연간 표와 별개다. 기본5와 앙상블6 집합을 섞지 않는다. seed_mean_range.csv에는 두 seed 평균·범위가 있다.\n\n'+table(ranks,list(ranks.columns))+'\n\n'
+ support=pd.read_csv(H/'support_fallback_summary.csv')
+ text+='## 모델 출력 유효성과 fallback 포함 계좌의 구분\n\n아래 기본 금융 성과는 안전 HOLD/fallback이 포함된 실제 정책 계좌다. 정상 예측만의 성과나 물리 제약 검증 통과로 부르지 않는다. invalid sample/guard 실패 때 실제 수량·현금을 유지했고 전액 현금 목표로 바꾸지 않았다. 저장 sample을 clip/drop하지 않았다. 날짜·invalid율·현금/주식 노출·거래·fee는 support_fallback_by_date_2024/2025.csv와 groups 파일에 있다. 조건별 실제 day수익 평균은 서로 다른 날짜군의 기술 통계이며 causal alpha나 연간 CR가 아니다.\n\n'+table(support,[c for c in ['year','model','seed','model_numeric_domain_status','origins','native_invalid_origins','native_invalid_elements','allocator_guard_HOLD_origins','pipeline_HOLD_origins','mean_cash_fraction_guard_HOLD','pipeline_CR_including_HOLD'] if c in support])+'\n\n'
+ text+='첫 D2024 seed1은 97origins의229/756000samples≤−1로 HOLD했다. 단위·purged train scaler·inverse·표준 DDIM oracle은 통과했고 원문에 individualsample invalid처리 규칙은 확인되지 않았다. terminalalpha_bar≈4.04e−5에서 초기ε오차 증폭≈157.41이나 이것이 실제 원인이라고 확정하지 않는다. 추가 D과학변경 잔여0이며 증명된 구현 버그 없으므로 숨은clip·재학습으로 개선하지 않았다. 진단근거 verification/D_invalid_support_source_diagnosis.json.\n\n'
+ text+='## 예측·비용·현금·배분 원인 분리\n\n'+table(diag,[c for c in ['year','model','seed','horizon','MSE','bias','RankIC','CRPS','EnergyScore','coverage_50','coverage_80','coverage_90','width_90','signal_above_roundtrip_20bp_fraction'] if c in diag])+'\n\n'
+ text+='같은 target 경로의 cost0 및 native 비용 계좌 비교로 비용 영향을 분리했다. matched는 사전 target 노출을 유지하며 종목만 동일비중으로 바꿔 이후 drift 차이가 생길 수 있다. S_GOP는 STABLE 첫 단계와 Diffolio와 같은 GOP를 사용한 공통 horizon·배분기 대조다. EMP_HISTORY120은 당시 완료된 120개 과거 R1 수익률 분포다. 이는 미래 수익으로 현금 비중을 역산한 대조가 아니다. 비용을 넘는 signal 비율의 20bp는 진단용 왕복 명목 문턱이며 투자 채택 문턱이 아니다.\n\n'+table(ab,[c for c in ['kind','account','CR','Sharpe','MDD','turnover','fees','exposure'] if c in ab])+'\n\n'
+ choice=read(H/'ensemble_registration.json');text+='앙상블: '+json.dumps(choice,ensure_ascii=False)+'. 고정50/50이며 수익성 gate 없이 가용·유효target을 만드는 adapter/fallback 경로의 기능·예산으로 판단했다. 이 choice는 모든 원sample의물리유효성 PASS를 의미하지 않는다. 한쪽target=None이면 해당E계좌도 수량HOLD로 기록하며 날짜를 삭제하지 않는다. D에는 첫금융평가 전에 월말+45일 요인 가용 시각을 적용하는 한 가지 정보시각 변경을 등록했다. 최초 unlagged학습은 중단checkpoint·실패1회로 보존했다. 원래10개 특성과756일정의·신경망구조를 유지했고 2024수익으로 설정을 탐색하지 않았다. factor_availability_report.json에 실제표본수와 시각검증이 있다.\n\n'
+ for yr in [2024,2025]:
+  sub=annual[(annual.year==yr)&annual.candidate.isin(['D','S'])]
+  if not sub.empty:
+   means=sub.groupby('candidate')[['CR','Sharpe','MDD','turnover']].mean();text+=f'{yr} 두 seed 평균에서 '+', '.join(m+' 우위='+str(means[m].idxmax() if m in ['CR','Sharpe'] else means[m].idxmin()) for m in means.columns)+'.\n\n'
+ bas=annual[(annual.year==2025)&(annual.candidate=='B1')];models=annual[(annual.year==2025)&annual.candidate.isin(['D','S'])]
+ winners=[]
+ if not bas.empty:
+  b=bas.iloc[0]
+  for n,g in models.groupby('candidate'):
+   m=g[['CR','Sharpe','MDD','turnover']].mean()
+   if m.CR>b.CR and m.Sharpe>b.Sharpe:winners.append(n)
+ text+='채택 판단: '+('기준 B1 대비 CR·Sharpe 평균 우위 관찰='+','.join(winners)+'; 나머지 지표와 seed·창 안정성을 함께 확인해야 한다.' if winners else '기준 B1 대비 두 seed 평균 CR와 Sharpe를 모두 개선한 채택 후보 없음.')+' 이는 공식 합격 기준이 아니라 보고용 기술 통계다. 비-PIT macro·미확인 가격 정책·과거 구간 반복 노출 때문에 실전 채택을 확정하지 않는다.\n\n'
+ text+='## 실제 시점 전체 흐름\n\n'
+ for n,x in flow.items():
+  text+=n+': '+x['date']+' cutoff09:09 ET, lastcompleted='+x['last_complete_price_day']+', latestR1='+str(x['last_known_R1_interval'])+', context='+str(x['context_shapes'])+', samples='+str(x['sample_shape'])+'. 과거 raw 4종='+str(x['past_raw_values_first4'])+'. R1 gross='+str(x['gross'])+', fee='+str(x['fee'])+', cash_after='+str(x['cash_after'])+', nextR1 NAV='+str(x['end_nav_until_next_R1'])+', intraday HOLD gross='+str(x['intraday_HOLD_gross'])+'.\n\n'
+  text+='실제상태='+x['actual_status']+', target가용='+str(x['target_available'])+', 실제cash비중='+str(x['actual_cash_weight'])+'. 아래target가 None이면 HOLD이며 실제보유비중 열은 별도다.\n\n'
+  ss=pd.DataFrame({'symbol':list(x['stock_weights']),'actual_post_fee_stock_weight':list(x['actual_post_fee_stock_weights'].values()),'forecast_native_mean':list(x['native_forecast_mean'].values()),'forecast_native_std':list(x['native_forecast_std'].values()),'target_weight':list(x['stock_weights'].values()),'delta_shares':list(x['delta_shares'].values())});text+=table(ss,list(ss.columns))+'\n\ncash target='+str(x['cash_target'])+'. full source: actual_flow_example.json.\n\n'
+ text+='## 검산·리뷰·보존·미확인\n\n독립 worker가 작성한 별도 수식 검산기의 모든 봉인 계좌 검증: passed='+str(audit['passed'])+', accounts='+str(audit['accounts_checked'])+', 실패='+str(len(audit['failures']))+', tolerance abs1e-7/rel1e-9, 최대 오차='+str(max(audit['maxerrors'].values(),default=0))+'. code hashes와 필드별 최대 오차는 independent_verification_report.json에 있다. 원 독립 worker 검산기 SHA는 보존했다. root가 일말 close를 다음 open보다 먼저 반영하는 시간 순서만 수정한 별도 검산기를 신규 계좌에 적용했다. 과거 버전 봉인 계좌는 원 검산기를 사용했다. 최종 금융 리뷰는 수정 범위와 두 결측 fixture를 포함한다. cost0 fee 선택과 필드별 오차 집계는 별도 wrapper다. 작성자 자체 확인을 독립 작성 검산으로 혼동하지 않는다.\n\n보호 파일 '+str(read(H/'preservation_check.json')['protected_files_checked'])+'개 hash 확인, 변경/누락0. 미래 label/가격 변조 테스트는 과거 tensor·현재 계좌를 고정한 추론 격리 검증이고 raw preprocessing 전체를 재생성한 검증은 아니다. timestamp 의존성·학습 purge를 별도로 확인했다. 14round restart·중복 방지·30종목 decision schema는 로컬 검증이며 실제 서버 HOLD 동작은 미확인이다.\n\n독립 리뷰: '+json.dumps({k:{'decision':v.get('decision'),'summary':v.get('summary')} for k,v in reviews.items()},ensure_ascii=False)+'\n\n'
+ text+='bar 시작/종료 의미, 공식 close와 마지막 제공 close 차이, 배당 조정 정책은 미확인이다. 분할은 연구용 조정 가격·합성 수량 가정으로 이중 반영하지 않았다. Yahoo2017–20 quoteclose와 GE/T 단위 anchor는 provenance에 남겼고 anchor 알려지기 전 Jan4행은 제외했다. macro는 최신 개정 역사+45일 지연이므로 정확한 point-in-time 인증이 아니다. 공개 자료 이용조건·시계열 revision 한계가 있다. 실제2026 입력 수집·서버 체결·업로드·공식 팀 순위·등록/제출은 이번에 실행하지 않았다.\n\n'
+ text+='## 개발 핵심 검증·변경 선택과 시간 계수\n\nSTABLE 저장 checkpoint의 실제 U-Net shared/full 두 평가, gate0/1 경계 및 MLG 식을 CPU에서 검증했다. 정확한 저자 층수·Kalman 파라미터·padding·noise schedule 재현은 주장하지 않는다. 비용/노출/공통배분 대조는 verification/development_core_cost_review_2024.json 및 _2025.json에 있다. 추가 과학 변경은 선택하지 않았다. D 변형 상한1은 가용시각 보정에 이미 사용했고, S 수익 저조만으로 비용 계수/거래빈도/guidance/손실을 탐색하지 않았다. 수치 합계 오류 수정과 기존 25봉인 계좌 타깃 동등성·실패 계좌 보존/차감은 S_weight_roundoff_recovery.json 및 agent_roundoff_cache_compatibility.json에 기록했다.\n\n시간은 실측 계산시간과 별개로 전체 경과 wall + 기록된 stage duration을 합산하는 보수적 상한이다. stage가 wall 안에 중복 포함되며 idle/연결 간격도 wall에 남는다. 실패 S 계좌의 추가 시간은 이전 D 계좌 완료부터 실패까지 과대계수했고, 원장 account 시작 timestamp부터 실패까지의 실측 창도 verification/time_accounting.json에 함께 공개한다. 과대계수는 환불하지 않았다. 예약 수와 남은 검산7200초는 사용된 횟수/시간이 아니다. 최종 breakdown: '+json.dumps(__import__('analysis_results').time_accounting(),ensure_ascii=False)+'\n\n'
+ text+='## 실행 명령과 예산\n\n```sh\ncd /Users/soobeenkim/Projects/ICAIF2026\n.venv-model-comparison/bin/python experiments/research_diffolio_stable_v1_20261005/study.py\n.venv-model-comparison/bin/python experiments/research_diffolio_stable_v1_20261005/audit_all.py\n```\n\n원장 실사용: '+json.dumps(actual,ensure_ascii=False)+'. 금융 LLM0; 유료 서비스·등록·제출·이메일0. 완료된 fit/계좌는 자동 재실행하지 않는다. 신규 파일 목록은 changed_files.json, 실패 목록은 study_failures.json 및 benchmark_failure_01.json/reviews/*.json에 보존한다. 그래프는 plots/, 상세 실제 거래·cash·NAV·30비중은 accounts/, 예측 cache는 forecasts/, checkpoint는 fits/에 있다.\n'
+ destination=R/'docs/ICAIF2026_Diffolio_STABLE_research_20261005.md';destination.write_text(text);write('report_path.json',{'path':str(destination),'sha256':sha(destination)})
+
+def final_checks_and_reviews():
+ budget=Budget();started=time.monotonic();budget.check_time(verification=True);environment();flow_example();missing_execution_case()
+ with (H/'independent_verification_report.json').open('x') as out:proc=subprocess.run([sys.executable,str(H/'audit_all.py')],stdout=out,stderr=subprocess.STDOUT,cwd=R,timeout=1800)
+ assert proc.returncode==0,'INDEPENDENT_ALL_ACCOUNT_VERIFICATION_FAILED';preservation()
+ fits={}
+ for p in (H/'fits').glob('*/completed.json'):
+  x=read(p);yr=int(p.parent.name[-4:]);assert x['scaler']['max_label_end']<=f'{yr}-12-31';fits[p.parent.name]={k:x['scaler'][k] for k in ['max_label_end','feature_fit_maxdate','train_rows']}
+ availability=read(H/'availability_and_purge_verification.json');availability['fits']=fits;write('availability_and_purge_verification.json',availability)
+ budget.duration('verification_time',time.monotonic()-started,'allaccount_and_preservation');reviews=final_reviews()
+ expected=[f'{n}_{s}_train{y}' for n in ['D','S'] for s in SEEDS for y in [2023,2024]];win=read(H/'evaluation_windows.json');accounttags=[b+'_'+k for b in ['B0','B1','B2'] for k in win if k.startswith(('2024_','2025_'))]+[f'{n}_{s}_'+k for n in ['D','S'] for s in SEEDS for k in win if k.startswith(('2024_','2025_'))]
+ complete=all((H/'fits'/tag/'completed.json').exists() for tag in expected) and all((H/'accounts'/tag/'sealed.json').exists() for tag in accounttags) and all(x.get('decision')=='approve' for x in reviews.values())
+ with (H/'budget.lock').open('a') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX);ledger=read(H/'budget_ledger.json');ledger['actual']['active_seconds']=(now()-datetime.datetime.fromisoformat(budget.contract['started_utc'])).total_seconds()+sum(x.get('seconds',0) for x in ledger['events']);write('budget_ledger.json',ledger)
+ report(complete,reviews);write('changed_files.json',{'new_research_files':[str(p.relative_to(R)) for p in sorted(H.rglob('*')) if p.is_file()],'docs':[str(p.relative_to(R)) for p in sorted((R/'docs').glob('ICAIF2026_Diffolio_STABLE*.md')) if str(p.relative_to(R)) not in read(H/'protected_manifest.json')['files']],'protected_original_changes':[],'incidental_out_of_current_scope_artifacts':['experiments/research_v5_20261004/local_verification/resumed_completion_check_20261004T151326603954Z.json','experiments/research_v5_20261004/local_verification/reconnection_verified_20261004T181257Z.json','docs/ICAIF2026_V5_reconnection_verified_20261004T181257Z.md'],'Ruflo_run_artifacts':'orchestration/ruflo/runs/ds_*_20261005/'})
+ write('status.json',{'phase':'COMPARISON_COMPLETE' if complete else 'PARTIAL_OR_REVIEW_BLOCKED','updated_utc':now().isoformat(),'comparison_complete':complete,'execution_comparison_complete':complete,'valid_generative_model_comparison_complete':complete and all(x['model_numeric_domain_pass'] for yr in [2024,2025] for x in read(H/f'model_validity_{yr}.json')['model_results']),'actual':read(H/'budget_ledger.json')['actual'],'current_processes':'finalizationdriver exiting; heavy0','report':str(R/'docs/ICAIF2026_Diffolio_STABLE_research_20261005.md'),'remaining_blockers':[] if complete else ['See final_review_results or missing mandatoryfit/account'],'model_output_validity':{'2024':read(H/'model_validity_2024.json'),'2025':read(H/'model_validity_2025.json')},'comparison_scope':'Completed fallback-aware policy accounting comparison; not assertionallgenerative samples physicallyvalid ornormalprediction-onlyalpha','all_models_numerically_valid':all(x['model_numeric_domain_pass'] for yr in [2024,2025] for x in read(H/f'model_validity_{yr}.json')['model_results']),'financial_llm_calls':0,'real_server_readiness':False,'cycle27_reexecuted':False});budget.check_time(verification=True)
+ print('COMPARISON_COMPLETE' if complete else 'PARTIAL_OR_REVIEW_BLOCKED',flush=True)
+
+===== originalfeeledger =====
+"""Preserved fee-aware ledger functions from hourly_proxy_v1, in isolated path."""
+import math
+import numpy as np
+def nav(cash,q,p):return float(cash+np.dot(q,p))
+def rebalance(cash,q,p,w,fee):
+    assert np.isfinite(p).all() and (p>0).all()
+    assert np.isfinite(w).all() and (w>=0).all() and (w<=.30+1e-14).all() and w.sum()<=1+1e-14
+    before=nav(cash,q,p);values=q*p;lo,hi=0.,before
+    # Solve post-fee NAV N + fee*sum(abs(w*N - old_asset_value)) = pre-fee NAV.
+    for _ in range(65):
+        mid=(lo+hi)/2
+        if mid+fee*np.abs(w*mid-values).sum()>before:hi=mid
+        else:lo=mid
+    post=(lo+hi)/2;newq=w*post/p;delta=newq-q
+    gross=float(np.abs(delta*p).sum());cost=fee*gross
+    newcash=float(cash-np.dot(delta,p)-cost)
+    assert newcash>=-1e-6
+    if abs(newcash)<1e-8:newcash=0.
+    assert math.isclose(nav(newcash,newq,p),before-cost,abs_tol=1e-6,rel_tol=1e-12)
+    assert np.allclose(newq*p/nav(newcash,newq,p),w,atol=1e-12,rtol=1e-12)
+    return newcash,newq,delta,gross,cost
+

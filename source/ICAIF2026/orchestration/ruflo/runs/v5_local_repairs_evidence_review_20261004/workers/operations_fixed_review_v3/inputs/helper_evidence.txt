@@ -1,0 +1,1804 @@
+Exactinputdigest = SHA256(json.dumps(sortedrelativefilename->SHA256bytesmap,sort_keys=True)). Read ONLY inputs packet. NO project/raw/home/auth/.env/secrets/weights/otherprojects access, externalsearch/network/APIs/modelinference/fit/accounts/experiments/writes. Sources are CODE only; actualdataset andrealaccount notsent. Publicschedule, researchaggregatebudget snapshot below. Existing Guard rechecks realcurrentledgerbeforeexecution.
+BUDGET SNAPSHOT {"utc": "2026-10-03T19:37:41.720469+00:00", "science_ledger_sha256": "4fde99a5c8677f58ca691ea56352f5bfcc22147def1dc796ab917e8d37fad280", "counts": {"account": 0, "fit": 1, "forecast_origin": 937, "trading_llm": 0, "science_seconds": 115.58176312301657}, "calls_count_by_kind": {"account": 0, "fit": 1, "forecast_origin": 937, "trading_llm": 0}, "unresolved_reservations": 0, "running_compute": 0, "remaining": {"account": 128, "fit": 3, "forecast_origin": 1463, "trading_llm": 80, "science_seconds": 43084.41823687698}, "raw_original_ledger_not_transmitted": true, "scope": "snapshot before reviews, actualGuard rechecks currentgloballedger at execution; no budget copiedperworker"}
+
+CODE experiments/continuous_research_v4_20261003/corrected_comparison.py SHA256 b6dd3e66ef122185e534445a2b3bb57c51a72d1507bb8f1e03a1ce77becee9e0
+"""Explicit predictor/allocator/executor/evaluator; corrected submission-time marks."""
+import json,sys,hashlib,time
+from pathlib import Path
+from datetime import datetime,timezone
+import numpy as np
+import pandas as pd
+import joblib
+from scipy.stats import spearmanr
+from purge_calibration import ROOT,EXP,V2,V3,DailyReplay,features,sha,save
+from clock_contract import allocation
+sys.path.insert(0,str(V2))
+from ledger import rebalance
+from validation import Independent
+MODELS=['B0','B1','B2','MC','MG','MS']
+class Guard:
+ def __init__(self,folder,reg):
+  self.folder=folder;self.reg=reg;self.path=folder/'execution_ledger.json';self.data=json.loads(self.path.read_text()) if self.path.exists() else {'started_utc':datetime.now(timezone.utc).isoformat(),'calls':[]}
+ def time(self):assert (datetime.now(timezone.utc)-datetime.fromisoformat(self.data['started_utc'])).total_seconds()<10800,'elapsed limit'
+ def reserve(self,kind,key):
+  self.time();assert sum(c['kind']==kind for c in self.data['calls'])<self.reg['limits'][kind],kind
+  assert not any(c['key']==key for c in self.data['calls'])
+  if kind in ['reference','candidate','retry']:assert sum(c['kind'] in ['reference','candidate','retry'] for c in self.data['calls'])<25
+  self.data['calls'].append({'kind':kind,'key':key,'status':'RESERVED','utc':datetime.now(timezone.utc).isoformat()});save(self.path,self.data)
+ def finish(self,key,status='COMPLETED_VALIDATED'):
+  next(c for c in self.data['calls'] if c['key']==key)['status']=status;save(self.path,self.data)
+
+def decision(r,i,name,q,cash,mu=None,entered=False):
+ cut,k,h,reason=r.window(i,140);assert reason=='VALID';px=r.values[h[-1],:,3].copy();assert np.isfinite(px).all() and (px>0).all();value=float(cash+q@px);u=q*px/value
+ if name=='B0':a={'action':'HOLD_SHARES','weights':None,'estimated_benefit':None,'estimated_cost':0.,'margin':.0002}
+ elif name in ['B1','B2']:
+  target=np.full(30,(1. if name=='B1' else .25)/30) if not entered else (np.minimum(u,.3) if (u>.3).any() else None)
+  a={'action':'TARGET' if target is not None else 'HOLD_SHARES','weights':None if target is None else target.tolist(),'estimated_benefit':None,'estimated_cost':.001*float(np.abs((target if target is not None else u)-u).sum()),'margin':.0002}
+ else:a=allocation(mu,u)
+ return {'decision_at':cut.isoformat(),'execution_at':r.labels[i].isoformat(),'quote_asof':r.completions[h[-1]].isoformat(),'bar_completed_at':r.completions[h[-1]].isoformat(),'available_at':r.completions[h[-1]].isoformat(),'quote_source':'last modeled completed raw close; availability assumed','past_quote':px.tolist(),'current_weights':u.tolist(),'decision_nav':value,'input_sha256':hashlib.sha256(r.values[h].tobytes()+r.labels[h].asi8.tobytes()).hexdigest(),**a}
+
+def simulate(r,ind,name,block,info,forecasts,out,guard):
+ cash=1e6;q=np.zeros(30);last=np.zeros(30);entered=False;dec=[];fills=[];marks=[];pts=[];pre=[];grosses=[];quality=[];mapping=dict(zip(info['indices'],info['next_endpoints']))
+ events=sorted([(r.labels[i],1,'open',i) for i in info['valuation_indices']]+[(r.completions[i],0,'close',i) for i in info['valuation_indices']]);pending={}
+ # Submission targets are fixed with past-only marks BEFORE execution prices are read.
+ for t,_,kind,i in events:
+  guard.time()
+  if kind=='open' and i in mapping:
+   mu=None if name.startswith('B') else np.array(forecasts[name][i]['prediction_return']);d=decision(r,i,name,q,cash,mu,entered);d.update(index=int(i),cash_before=cash,shares_before=q.tolist(),model_id=name)
+   pending[i]=d
+  px=r.values[i,:,3 if kind=='close' else 0];good=np.isfinite(px)&(px>0);last[good]=px[good];before=float(cash+q@last)
+  if kind=='close':
+   final=r.labels[i].strftime('%H:%M')==('12:00' if r.days[i] in r.cfg['early_close_dates'] else '15:00');marks.append({'time':t.isoformat(),'index':i,'kind':'close','nav':before,'cash':cash,'shares':q.tolist(),'daily_close':final})
+   if final:pts.append({'time':t.isoformat(),'nav':before})
+   continue
+  marks.append({'time':t.isoformat(),'index':i,'kind':'open_before','nav':before,'cash':cash,'shares':q.tolist(),'daily_close':False});pre.append((t,before));pts.append({'time':t.isoformat(),'nav':before});gross=fee=0.
+  if i in pending:
+   d=pending.pop(i);target=d['weights'];d['missing_execution_prices']=not good.all()
+   if target is not None and good.all():
+    previous=q.copy();cash,q,delta,gross,fee=rebalance(cash,q,px,np.array(target),.001);entered=True
+    for j in np.flatnonzero(abs(delta*px)>1e-7):fills.append({'time':t.isoformat(),'index':i,'ticker':r.symbols[j],'price':float(px[j]),'shares_before':previous[j],'shares_after':q[j],'delta_shares':delta[j],'gross_notional':abs(delta[j]*px[j]),'fee':.001*abs(delta[j]*px[j])})
+   after=float(cash+q@last);assert abs(after-before+fee)<1e-6
+   end=mapping[i];m=r.mapping(i,end,140);d.update(cash_after=cash,shares_after=q.tolist(),nav_before=before,nav_after_fee=after,gross_notional=gross,fee=fee,forecast_endpoint=m['endpoint_time']);dec.append(d)
+   if not name.startswith('B'):
+    truth=r.target(i,end);raw=np.array(forecasts[name][i]['prediction_return']);corr=float(spearmanr(raw,truth).statistic) if np.ptp(raw)>0 and np.ptp(truth)>0 else None
+    quality.append({'index':i,'origin':t.isoformat(),'endpoint':m['endpoint_time'],'rank_ic':corr,'mae':float(np.mean(abs(raw-truth))), 'raw_prediction':raw.tolist(),'realized_return':truth.tolist()})
+   marks.append({'time':t.isoformat(),'index':i,'kind':'open_after','nav':after,'cash':cash,'shares':q.tolist(),'daily_close':False})
+  grosses.append(gross)
+ final=float(cash+q@last);before=np.array([v for _,v in pre]);end=np.r_[before[1:],final];ret=end/before-1;navs=np.array([x['nav'] for x in pts]);std=ret.std(ddof=1)
+ summary={'model_id':name,'block':block,'net_return':final/1e6-1,'sharpe':float(42*ret.mean()/std) if std>0 else 0.,'mdd':float((1-navs/np.maximum.accumulate(navs)).max()),'turnover':float((np.array(grosses)/before).mean()),'fee':float(sum(x['fee'] for x in dec)),'final_nav':final,'decision_rounds':len(dec),'evaluation_rounds':len(pre),'rebalance_rounds':sum(x['gross_notional']>0 for x in dec),'daily_close_points':sum(x['daily_close'] for x in marks),'average_stock_exposure_after_decision':float(np.mean([1-x['cash_after']/x['nav_after_fee'] for x in dec])),'rank_ic':float(np.mean([x['rank_ic'] for x in quality if x['rank_ic'] is not None])) if any(x['rank_ic'] is not None for x in quality) else None}
+ out.mkdir(parents=True);save(out/'decisions.json',dec);save(out/'marks.json',marks);save(out/'quality.json',quality);pd.DataFrame(fills,columns=['time','index','ticker','price','shares_before','shares_after','delta_shares','gross_notional','fee']).to_csv(out/'trades.csv',index=False);pd.DataFrame(pts).to_csv(out/'valuation.csv',index=False);pd.DataFrame({'time':[t.isoformat() for t,_ in pre],'nav_before':before,'nav_after_period':end,'gross_notional':grosses,'net_return':ret}).to_csv(out/'periods.csv',index=False);save(out/'summary.json',summary)
+ verify(r,ind,out,info)
+ save(out/'completion.json',{'status':'COMPLETED_VALIDATED','files':{p.name:sha(p) for p in out.iterdir() if p.is_file()}});return summary
+
+def verify(r,ind,out,info):
+ d=json.loads((out/'decisions.json').read_text());events=json.loads((out/'marks.json').read_text());cash=1e6;q=np.zeros(30);quote=np.zeros(30);err=0.;by={x['index']:x for x in d};tr=pd.read_csv(out/'trades.csv');group={int(i):g for i,g in tr.groupby('index')};daily=0
+ for e in events:
+  i=e['index'];kind=e['kind'];raw=ind.v[i,:,3 if kind=='close' else 0];ok=np.isfinite(raw)&(raw>0)
+  if kind!='open_after':quote[ok]=raw[ok]
+  if kind=='open_before' and i in by:
+   row=by[i];cut=pd.Timestamp(row['decision_at']);assert cut.strftime('%H:%M')=='09:09';k=int(ind.completions.searchsorted(cut,side='right'));past=ind.v[k-1,:,3];pastnav=float(cash+q@past);u=q*past/pastnav
+   assert pd.Timestamp(row['quote_asof'])==ind.completions[k-1]<=cut and np.allclose(past,row['past_quote']) and np.allclose(u,row['current_weights'],atol=1e-12) and abs(pastnav-row['decision_nav'])<1e-6
+   assert row['input_sha256']==hashlib.sha256(ind.v[k-140:k].tobytes()+ind.labels[k-140:k].asi8.tobytes()).hexdigest()
+  if kind=='open_after':
+   row=by[i];fee=0.;gross=0.;signed=0.
+   if i in group:
+    for x in group[i].to_dict('records'):
+     j=r.symbols.index(x['ticker']);assert abs(x['price']-raw[j])<1e-10 and abs(x['shares_before']-q[j])<1e-8;q[j]+=x['delta_shares'];signed+=x['delta_shares']*raw[j];gross+=abs(x['delta_shares']*raw[j]);fee+=.001*abs(x['delta_shares']*raw[j])
+   cash-=signed+fee;assert abs(fee-row['fee'])<1e-6 and abs(gross-row['gross_notional'])<1e-6 and np.allclose(q,row['shares_after'],atol=1e-8) and abs(cash-row['cash_after'])<1e-6
+   if row['weights'] is not None and not row['missing_execution_prices']:assert np.allclose(q*raw/(cash+q@quote),row['weights'],atol=1e-12)
+   if row['action']=='HOLD_SHARES':assert gross==0
+  err=max(err,abs(cash+q@quote-e['nav']));assert err<1e-5 and cash>=-1e-5 and (q>=-1e-9).all();daily+=bool(e['daily_close'])
+ assert daily==15 and len(d)==15
+ expected=[r.labels[x].isoformat() for x in info['indices'][1:]]+[r.completions[info['valuation_indices'][-1]].isoformat()];assert [x['forecast_endpoint'] for x in d]==expected
+ periods=pd.read_csv(out/'periods.csv');pts=pd.read_csv(out/'valuation.csv');s=json.loads((out/'summary.json').read_text());rr=periods.nav_after_period/periods.nav_before-1;sd=rr.std(ddof=1);values=[pts.nav.iloc[-1]/1e6-1,42*rr.mean()/sd if sd>0 else 0.,(1-pts.nav/pts.nav.cummax()).max(),(periods.gross_notional/periods.nav_before).mean()]
+ for k,v in zip(['net_return','sharpe','mdd','turnover'],values):assert abs(s[k]-float(v))<1e-8
+ sys.path.insert(0,str(ROOT/'vendor/starter-kit'));from kit.evaluation import evaluate
+ kit=evaluate({'periods':[{'nav_before':str(b),'nav_after_period':str(e),'traded_notional':str(g)} for b,e,g in zip(periods.nav_before,periods.nav_after_period,periods.gross_notional)],'valuation_points':[str(x) for x in pts.nav]})
+ for key,value in zip(['cumulative_return','sharpe_ratio','maximum_drawdown','turnover'],values):assert abs(float(kit['metrics'][key])-value)<1e-8
+ save(out/'validation.json',{'status':'PASS','past_only_account_marks_verified_from_independent_raw_arrays':True,'target_holding_endpoints_match':True,'daily_close15points':True,'ledger_max_error_usd':err,'kit_formula_pass':True,'availability_verified':False})
+
+def main():
+ f=EXP/'cycles/29_corrected_six_candidate';f.mkdir(parents=True,exist_ok=True);cfg=json.loads((V2/'base_config.json').read_text());cfg['cutoff_before_open_minutes']=21;r=DailyReplay(cfg);ind=Independent(cfg);blocks={b:r.daily_block(info) for b,info in cfg['development_blocks'].items()};reg={'cycle':f.name,'hypothesis':'Repair as-of-account allocation and recalibrated boundaries before assessing preserved models; add B2 to distinguish stock exposure','models':MODELS,'blocks':blocks,'new_settings':['MG_purged_calibration','MS_purged_calibration','B2_initial25pct_then_fixedshares'],'limits':{'reference':12,'candidate':12,'retry':1,'model_load':2,'prediction_origin':124,'chronos_cache_origin':60,'elapsed_seconds':10800,'new_fits':0},'account_total_cap':25,'all_account_kinds_counted':True,'new_holdout_use':False,'sampling':0,'optimizer_updates':0,'seed':20261003,'selection':{'basic':'validation passed; mean_return>0; mean_excess_vs_B2>0','path_A':'meanreturn>=MC+.001; worstMDD<=MC; meanturnover<=MC','path_B':'meanreturn>=MC-.001; worstMDD<=.8MC; meanturnover<=.8MC; MCzero requires nonworsening'},'instruction_sha256':sha(EXP/'instruction.txt'),'code_sha256':{p.name:sha(p) for p in EXP.glob('*.py')},'registered_utc':datetime.now(timezone.utc).isoformat()}
+ if (f/'hypothesis.json').exists():
+  old=json.loads((f/'hypothesis.json').read_text());assert old['code_sha256']==reg['code_sha256'];reg=old
+ else:save(f/'hypothesis.json',reg)
+ if (f/'completion.json').exists():print('already completed; no new models/accounts');return
+ guard=Guard(f,reg);models={};forecasts={k:{} for k in ['MC','MG','MS']};pp=f/'predictions';pp.mkdir(exist_ok=True)
+ for name in ['MG','MS']:
+  path=EXP/'cycles/28_purged_calibration'/(name+'_calibrated.joblib');assert sha(path)==json.loads((path.parent/(name+'_provenance.json')).read_text())['checkpoint_sha256'];guard.reserve('model_load','load_'+name);models[name]=joblib.load(path);guard.finish('load_'+name)
+ for b,info in blocks.items():
+  original=pd.read_csv(V2/'cycles/10_daily_horizon/runs'/('M1_daily_partial_top10_'+b)/'decisions.csv',keep_default_na=False).set_index('index')
+  for i,j in zip(info['indices'],info['next_endpoints']):
+   m=r.mapping(i,j,140);cut,_,h,reason=r.window(i,140);assert reason=='VALID';identity=hashlib.sha256(r.values[h].tobytes()+r.labels[h].asi8.tobytes()).hexdigest()
+   for name in ['MC','MG','MS']:
+    cache=pp/(name+'_'+str(i)+'.json')
+    if cache.exists():p=json.loads(cache.read_text());assert p['input_sha256']==identity and p['mapping']==m
+    elif name=='MC':
+     guard.reserve('chronos_cache_origin','cache_'+str(i));source=V2/str(original.loc[i,'forecast_cache']);p=json.loads(source.read_text());assert p['input_sha256']==identity and p['mapping']['endpoint_time']==m['endpoint_time'];p={**p,'source_cache':str(source),'source_sha256':sha(source),'mapping':m,'clock_reuse_reason':'identical actual inputbytes, planned target, seed and frozen checkpoint; cutoff moved09:29to09:09 without changing available history','legacy_median_ratio_is_not_expected_return':True};save(cache,p);guard.finish('cache_'+str(i))
+    else:
+     guard.reserve('prediction_origin',name+'_'+str(i));model=models[name];rawprob=model['classifier'].predict_proba(features(r,i,j,name=='MS'))[:,1];mu=model['calibrators'][m['endpoint_field']].predict(rawprob);assert np.isfinite(mu).all();p={'model_id':name,'prediction_return':mu.tolist(),'raw_probability':rawprob.tolist(),'mapping':m,'input_sha256':identity,'checkpoint_sha256':sha(EXP/'cycles/28_purged_calibration'/(name+'_calibrated.joblib'))};save(cache,p);guard.finish(name+'_'+str(i))
+    forecasts[name][i]=p
+ # End-to-end snapshot, predictor, trade decision and target invariance with held shares.
+ first=next(iter(blocks.values()));i=first['indices'][0];j=first['next_endpoints'][0];_,_,h,_=r.window(i,140);mask=np.arange(len(r.values))>h[-1];original=r.values[mask].copy();q=np.full(30,100.);cash=500000.;probe=[]
+ try:
+  for name in ['MC','MG','MS']:
+   baseline=decision(r,i,name,q,cash,np.array(forecasts[name][i]['prediction_return']),True)
+   for mutation in ['deleted','extreme']:
+    r.values[mask]=np.nan if mutation=='deleted' else 1e9
+    if name=='MC':mu=np.array(forecasts[name][i]['prediction_return'])
+    else:
+     guard.reserve('prediction_origin','probe_'+name+'_'+mutation);model=models[name];mu=model['calibrators']['open'].predict(model['classifier'].predict_proba(features(r,i,j,name=='MS'))[:,1]);guard.finish('probe_'+name+'_'+mutation)
+    after=decision(r,i,name,q,cash,mu,True);assert after==baseline;r.values[mask]=original;probe.append({'model_id':name,'mutation':mutation,'prediction_target_action_and_snapshot_invariant':True,'MC_scope':'hash-validated cached forecast' if name=='MC' else 'fresh classifier call'})
+ finally:r.values[mask]=original
+ save(f/'end_to_end_causality.json',{'status':'PASS','probes':probe,'future_execution_price_not_in_allocator_interface':True,'actual_receipt_can_change':True})
+ rows=[]
+ for name in MODELS:
+  for b,info in blocks.items():
+   out=f/'runs'/(name+'_'+b)/'attempt1';key=name+'_'+b
+   if (out/'completion.json').exists():
+    seal=json.loads((out/'completion.json').read_text());assert all(sha(out/n)==v for n,v in seal['files'].items());rows.append(json.loads((out/'summary.json').read_text()));continue
+   guard.reserve('reference' if name.startswith('B') else 'candidate',key)
+   try:rows.append(simulate(r,ind,name,b,info,forecasts,out,guard));guard.finish(key)
+   except Exception:guard.finish(key,'FAILED');raise
+ df=pd.DataFrame(rows);df.to_csv(f/'model_comparison.csv',index=False);agg=df.groupby('model_id').agg(mean_return=('net_return','mean'),mean_sharpe=('sharpe','mean'),worst_mdd=('mdd','max'),mean_turnover=('turnover','mean'),total_fees=('fee','sum'),mean_stock_exposure=('average_stock_exposure_after_decision','mean'),mean_rank_ic=('rank_ic','mean'));ranks=[]
+ for b,g in df.groupby('block'):
+  rank=pd.DataFrame({c:g[c].rank(method='average',ascending=a) for c,a in [('net_return',False),('sharpe',False),('mdd',True),('turnover',True)]});rank['model_id']=g.model_id;rank['block']=b;rank['mean_rank']=rank[['net_return','sharpe','mdd','turnover']].mean(axis=1);ranks.append(rank)
+ rr=pd.concat(ranks);rr.to_csv(f/'same_set_ranks.csv',index=False);agg['mean_rank_same6']=rr.groupby('model_id').mean_rank.mean();agg.to_csv(f/'aggregate_comparison.csv');save(f/'completion.json',{'status':'COMPLETED_VALIDATED','actual_account_attempts':sum(c['kind'] in ['reference','candidate','retry'] for c in guard.data['calls']),'actual_new_fits':0,'new_prediction_origins':sum(c['kind']=='prediction_origin' for c in guard.data['calls']),'chronos_cached_origins':60,'model_loads':2,'overall_goal_met':False,'current_stage':'corrected clock development comparison only'})
+ state=json.loads((EXP/'research_state.json').read_text());state.update(phase='corrected_six_candidate_completed',actual_new_accounts=24,actual_new_forecast_origins=124,next_action='interpret exposure versus B2 and sequential-fold rawscores; then G1/D1 source and device preflight in separate finite cycle',current_model_jobs=0);save(EXP/'research_state.json',state);print(agg.to_json(orient='index'))
+if __name__=='__main__':main()
+
+
+CODE experiments/continuous_research_v2_20261003/ledger.py SHA256 2c7cfcf7273451f78563e4a01a8cd56782183ad0e0d4270e7c8cfb2013ed07e0
+"""Preserved fee-aware ledger functions from hourly_proxy_v1, in isolated path."""
+import math
+import numpy as np
+def nav(cash,q,p):return float(cash+np.dot(q,p))
+def rebalance(cash,q,p,w,fee):
+    assert np.isfinite(p).all() and (p>0).all()
+    assert np.isfinite(w).all() and (w>=0).all() and (w<=.30+1e-14).all() and w.sum()<=1+1e-14
+    before=nav(cash,q,p);values=q*p;lo,hi=0.,before
+    # Solve post-fee NAV N + fee*sum(abs(w*N - old_asset_value)) = pre-fee NAV.
+    for _ in range(65):
+        mid=(lo+hi)/2
+        if mid+fee*np.abs(w*mid-values).sum()>before:hi=mid
+        else:lo=mid
+    post=(lo+hi)/2;newq=w*post/p;delta=newq-q
+    gross=float(np.abs(delta*p).sum());cost=fee*gross
+    newcash=float(cash-np.dot(delta,p)-cost)
+    assert newcash>=-1e-6
+    if abs(newcash)<1e-8:newcash=0.
+    assert math.isclose(nav(newcash,newq,p),before-cost,abs_tol=1e-6,rel_tol=1e-12)
+    assert np.allclose(newq*p/nav(newcash,newq,p),w,atol=1e-12,rtol=1e-12)
+    return newcash,newq,delta,gross,cost
+
+
+
+CODE vendor/starter-kit/kit/contracts.py SHA256 717e4bb92a0adeaf53432ba663e740d160ac78a1fc65b560dd191ad2ad7139d5
+"""Standalone submission checks; no service credentials or backend imports."""
+import json
+import math
+import re
+from datetime import datetime, timezone
+from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from kit.config import load_config, load_schedule, load_symbols
+
+FILENAMES = {'register': 'register.json', 'decision': 'decision.json', 'final_submission': 'final_submission.json'}
+FIELDS = {
+    'register': {'submission_type', 'team_name', 'team_members', 'contact_email'},
+    'decision': {'submission_type', 'team_id', 'team_token', 'phase', 'round_id', 'weights'},
+    'final_submission': {'submission_type', 'team_id', 'team_token', 'team_members', 'materials_url', 'materials'},
+}
+MAX_BYTES = 120_000  # Reserve room below the backend's 128 KiB envelope limit.
+
+
+class SubmissionError(ValueError):
+    """An error containing field labels only, never submitted credential values."""
+
+
+def is_placeholder(value):
+    return isinstance(value, str) and re.search(r'\b(?:DEMO|REPLACE)(?:[_ -]|$)', value, re.IGNORECASE) is not None
+
+
+def _structure(value, depth=0, allow_placeholders=False):
+    if depth > 10:
+        raise SubmissionError('JSON nesting is too deep.')
+    if isinstance(value, str):
+        if len(value) > 8192:
+            raise SubmissionError('A JSON string exceeds 8192 characters.')
+        if not allow_placeholders and is_placeholder(value):
+            raise SubmissionError('Replace all DEMO/REPLACE placeholders before preparing a live submission.')
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            if not isinstance(key, str):
+                raise SubmissionError('JSON object keys must be strings.')
+            _structure(key, depth + 1, allow_placeholders)
+            _structure(child, depth + 1, allow_placeholders)
+    elif isinstance(value, list):
+        for child in value:
+            _structure(child, depth + 1, allow_placeholders)
+    elif isinstance(value, Decimal) and not value.is_finite():
+        raise SubmissionError('JSON numbers must be finite.')
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise SubmissionError('JSON numbers must be finite.')
+
+
+def load_json(path):
+    def pairs(entries):
+        result = {}
+        for key, value in entries:
+            if key in result:
+                raise SubmissionError('JSON must not contain duplicate keys.')
+            result[key] = value
+        return result
+
+    def constant(_):
+        raise SubmissionError('JSON numbers must be finite.')
+
+    try:
+        with Path(path).open('rb') as stream:
+            raw = stream.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            raise SubmissionError('Submission exceeds the local 120000-byte limit.')
+        value = json.loads(raw.decode('utf-8'), object_pairs_hook=pairs, parse_float=Decimal, parse_constant=constant)
+        _structure(value, allow_placeholders=True)
+        return value
+    except SubmissionError:
+        raise
+    except (OSError, UnicodeError, ValueError, RecursionError, InvalidOperation):
+        raise SubmissionError('Could not read a valid UTF-8 JSON file.') from None
+
+
+def _text(value, label, maximum=200):
+    if not isinstance(value, str) or not value.strip() or len(value) > maximum:
+        raise SubmissionError(f'{label} must be nonempty text of at most {maximum} characters.')
+    return value.strip()
+
+
+def _email(value):
+    if not isinstance(value, str) or len(value) > 320 or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', value):
+        raise SubmissionError('Email fields must contain valid email addresses, at most 320 characters.')
+    return value.lower()
+
+
+def _members(value):
+    if not isinstance(value, list) or not 1 <= len(value) <= 50:
+        raise SubmissionError('team_members must contain between 1 and 50 members.')
+    emails = set()
+    for member in value:
+        if not isinstance(member, dict) or set(member) != {'name', 'email', 'institution'}:
+            raise SubmissionError('Each member must contain exactly name, email, and institution.')
+        _text(member['name'], 'Member name')
+        _text(member['institution'], 'Member institution')
+        email = _email(_text(member['email'], 'Member email', 320))
+        if email in emails:
+            raise SubmissionError('Member email addresses must be unique, ignoring case.')
+        emails.add(email)
+
+
+def timestamp(value):
+    try:
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise ValueError()
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, AttributeError, TypeError):
+        raise SubmissionError('Times must be timezone-aware ISO 8601 timestamps.') from None
+
+
+def _weights(weights):
+    if not isinstance(weights, dict) or set(weights) != set(load_symbols()):
+        raise SubmissionError('weights must contain exactly the 30 official symbols, including zero targets.')
+    with localcontext(Context(prec=40, rounding=ROUND_HALF_EVEN)):
+        total = Decimal(0)
+        for symbol in sorted(weights):
+            value = weights[symbol]
+            if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+                raise SubmissionError('Every weight must be a JSON number, not a string or boolean.')
+            number = value if isinstance(value, Decimal) else Decimal(str(value))
+            if not number.is_finite() or not Decimal(0) <= number <= Decimal('.30'):
+                raise SubmissionError('Every weight must be finite and between 0 and 0.30.')
+            total += number
+        if total > Decimal(1) + Decimal('1e-10'):
+            raise SubmissionError('Total stock weight exceeds 1 plus the backend tolerance of 1e-10.')
+
+
+def validate_payload(payload, filename, *, allow_placeholders=False, submitted_at=None, schedule_path=None):
+    """Return the unchanged payload after local checks; no authentication is attempted."""
+    if not isinstance(payload, dict) or not isinstance(payload.get('submission_type'), str):
+        raise SubmissionError('Submission must be a JSON object with submission_type.')
+    kind = payload['submission_type']
+    if kind not in FILENAMES or Path(filename).name != FILENAMES[kind]:
+        raise SubmissionError('Filename must match register.json, decision.json, or final_submission.json and its type.')
+    if set(payload) != FIELDS[kind]:
+        raise SubmissionError('Submission has missing or unknown fields; use the standard template.')
+    _structure(payload, allow_placeholders=allow_placeholders)
+    if kind == 'register':
+        _text(payload['team_name'], 'team_name')
+        _email(payload['contact_email'])
+        _members(payload['team_members'])
+        if submitted_at is not None:
+            config = load_config()
+            if not timestamp(config['registration_start']) <= timestamp(submitted_at) < timestamp(config['registration_end']):
+                raise SubmissionError('Registration upload time must be on or after its opening and strictly before its closing.')
+    else:
+        _text(payload['team_id'], 'team_id')
+        _text(payload['team_token'], 'team_token')
+    if kind == 'decision':
+        _weights(payload['weights'])
+        phase = payload['phase']
+        _text(payload['round_id'], 'round_id', 80)
+        schedule = load_schedule(schedule_path)
+        row = next((row for row in schedule['rounds'] if row['id'] == payload['round_id']), None)
+        if phase not in ('validation', 'official') or row is None or row['phase'] != phase or row['status'] == 'CANCELLED':
+            raise SubmissionError('phase/round_id must name a non-cancelled round in the selected schedule.')
+        if submitted_at is not None and not timestamp(row['opens_at']) <= timestamp(submitted_at) < timestamp(row['deadline']):
+            raise SubmissionError('Upload time must be inside the round window, strictly before its deadline.')
+    elif kind == 'final_submission':
+        _members(payload['team_members'])
+        link = _text(payload['materials_url'], 'materials_url', 4096)
+        try:
+            parsed = urlsplit(link)
+            if parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None or parsed.password is not None or any(c.isspace() for c in link):
+                raise ValueError()
+        except ValueError:
+            raise SubmissionError('materials_url must be an HTTPS shared link without embedded credentials.') from None
+        materials = payload['materials']
+        if not isinstance(materials, list) or not 1 <= len(materials) <= 200:
+            raise SubmissionError('materials must contain between 1 and 200 filenames.')
+        for material in materials:
+            _text(material, 'Material filename', 8192)
+        if submitted_at is not None:
+            schedule = load_schedule(schedule_path)
+            official_closes = [timestamp(row['close_time']) for row in schedule['rounds'] if row['phase'] == 'official']
+            if not official_closes or not max(official_closes) <= timestamp(submitted_at) <= timestamp(load_config()['final_deadline']):
+                raise SubmissionError('Final upload time must be from the last official close through the final deadline.')
+    return payload
+
+
+def validate_submission(path, **options):
+    return validate_payload(load_json(path), Path(path).name, **options)
+
+
+def dumps_json(value):
+    """Encode Decimal as exact JSON number text instead of rounding through float."""
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise SubmissionError('JSON numbers must be finite.')
+        return str(value)
+    if isinstance(value, dict):
+        return '{' + ','.join(json.dumps(key, ensure_ascii=False) + ':' + dumps_json(child) for key, child in value.items()) + '}'
+    if isinstance(value, list):
+        return '[' + ','.join(dumps_json(child) for child in value) + ']'
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
+CODE vendor/starter-kit/kit/config.py SHA256 dddbdedab1e86c198965154d08210c2264313c5adedd6a4b7c902f9c11bd3c8f
+"""Local configuration and environment values, with no shell evaluation."""
+
+import json
+import os
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_environment(path=None):
+    """Read simple NAME=value entries; process environment values take precedence."""
+    source = Path(path) if path is not None else ROOT / '.env'
+    if not source.exists():
+        return
+    for line in source.read_text(encoding='utf-8-sig').splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        name, separator, value = line.partition('=')
+        name, value = name.strip(), value.strip()
+        if not separator or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name):
+            raise ValueError('Local .env must contain NAME=value entries; no shell commands')
+        if value[:1] in ('"', "'"):
+            if len(value) < 2 or value[-1] != value[0]:
+                raise ValueError('Local .env contains an unmatched quote')
+            value = value[1:-1]
+        os.environ.setdefault(name, value)
+
+
+def load_config():
+    return json.loads((ROOT / 'competition.json').read_text(encoding='utf-8'))
+
+
+def load_symbols():
+    data = json.loads((ROOT / 'universe.json').read_text(encoding='utf-8'))
+    symbols = [symbol for group in data['sectors'].values() for symbol in group]
+    if len(symbols) != 30 or len(set(symbols)) != 30:
+        raise ValueError('The competition universe must contain 30 unique symbols')
+    return symbols
+
+
+def load_schedule(path=None):
+    return json.loads((Path(path) if path is not None else ROOT / 'schedule.json').read_text(encoding='utf-8'))
+
+
+CODE vendor/starter-kit/schedule.json SHA256 c41dd928fde6b799519f6bcb76453be2f712fffe1c2a7bab746837b224d0dbd9
+{
+  "source": "Bundled standard schedule; use the organizer-published live schedule for changes.",
+  "timezone": "America/New_York",
+  "symbols": [
+    "AAPL",
+    "MSFT",
+    "NVDA",
+    "INTC",
+    "CRM",
+    "JPM",
+    "BAC",
+    "GS",
+    "V",
+    "PYPL",
+    "LLY",
+    "JNJ",
+    "UNH",
+    "PFE",
+    "TMO",
+    "AMZN",
+    "TSLA",
+    "WMT",
+    "NKE",
+    "KO",
+    "CAT",
+    "GE",
+    "BA",
+    "XOM",
+    "CVX",
+    "GOOGL",
+    "META",
+    "DIS",
+    "T",
+    "NEE"
+  ],
+  "universe_confirmed": true,
+  "rounds": [
+    {
+      "id": "validation-2026-10-08-r1",
+      "phase": "validation",
+      "day": "2026-10-08",
+      "number": 1,
+      "opens_at": "2026-10-07T19:40:00+00:00",
+      "deadline": "2026-10-08T13:10:00+00:00",
+      "execution_time": "2026-10-08T13:30:00+00:00",
+      "close_time": "2026-10-08T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-08-r2",
+      "phase": "validation",
+      "day": "2026-10-08",
+      "number": 2,
+      "opens_at": "2026-10-08T13:40:00+00:00",
+      "deadline": "2026-10-08T14:25:00+00:00",
+      "execution_time": "2026-10-08T14:30:00+00:00",
+      "close_time": "2026-10-08T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-08-r3",
+      "phase": "validation",
+      "day": "2026-10-08",
+      "number": 3,
+      "opens_at": "2026-10-08T14:40:00+00:00",
+      "deadline": "2026-10-08T15:25:00+00:00",
+      "execution_time": "2026-10-08T15:30:00+00:00",
+      "close_time": "2026-10-08T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-08-r4",
+      "phase": "validation",
+      "day": "2026-10-08",
+      "number": 4,
+      "opens_at": "2026-10-08T15:40:00+00:00",
+      "deadline": "2026-10-08T16:25:00+00:00",
+      "execution_time": "2026-10-08T16:30:00+00:00",
+      "close_time": "2026-10-08T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-08-r5",
+      "phase": "validation",
+      "day": "2026-10-08",
+      "number": 5,
+      "opens_at": "2026-10-08T16:40:00+00:00",
+      "deadline": "2026-10-08T17:25:00+00:00",
+      "execution_time": "2026-10-08T17:30:00+00:00",
+      "close_time": "2026-10-08T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-08-r6",
+      "phase": "validation",
+      "day": "2026-10-08",
+      "number": 6,
+      "opens_at": "2026-10-08T17:40:00+00:00",
+      "deadline": "2026-10-08T18:25:00+00:00",
+      "execution_time": "2026-10-08T18:30:00+00:00",
+      "close_time": "2026-10-08T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-08-r7",
+      "phase": "validation",
+      "day": "2026-10-08",
+      "number": 7,
+      "opens_at": "2026-10-08T18:40:00+00:00",
+      "deadline": "2026-10-08T19:25:00+00:00",
+      "execution_time": "2026-10-08T19:30:00+00:00",
+      "close_time": "2026-10-08T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-09-r1",
+      "phase": "validation",
+      "day": "2026-10-09",
+      "number": 1,
+      "opens_at": "2026-10-08T19:40:00+00:00",
+      "deadline": "2026-10-09T13:10:00+00:00",
+      "execution_time": "2026-10-09T13:30:00+00:00",
+      "close_time": "2026-10-09T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-09-r2",
+      "phase": "validation",
+      "day": "2026-10-09",
+      "number": 2,
+      "opens_at": "2026-10-09T13:40:00+00:00",
+      "deadline": "2026-10-09T14:25:00+00:00",
+      "execution_time": "2026-10-09T14:30:00+00:00",
+      "close_time": "2026-10-09T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-09-r3",
+      "phase": "validation",
+      "day": "2026-10-09",
+      "number": 3,
+      "opens_at": "2026-10-09T14:40:00+00:00",
+      "deadline": "2026-10-09T15:25:00+00:00",
+      "execution_time": "2026-10-09T15:30:00+00:00",
+      "close_time": "2026-10-09T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-09-r4",
+      "phase": "validation",
+      "day": "2026-10-09",
+      "number": 4,
+      "opens_at": "2026-10-09T15:40:00+00:00",
+      "deadline": "2026-10-09T16:25:00+00:00",
+      "execution_time": "2026-10-09T16:30:00+00:00",
+      "close_time": "2026-10-09T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-09-r5",
+      "phase": "validation",
+      "day": "2026-10-09",
+      "number": 5,
+      "opens_at": "2026-10-09T16:40:00+00:00",
+      "deadline": "2026-10-09T17:25:00+00:00",
+      "execution_time": "2026-10-09T17:30:00+00:00",
+      "close_time": "2026-10-09T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-09-r6",
+      "phase": "validation",
+      "day": "2026-10-09",
+      "number": 6,
+      "opens_at": "2026-10-09T17:40:00+00:00",
+      "deadline": "2026-10-09T18:25:00+00:00",
+      "execution_time": "2026-10-09T18:30:00+00:00",
+      "close_time": "2026-10-09T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "validation-2026-10-09-r7",
+      "phase": "validation",
+      "day": "2026-10-09",
+      "number": 7,
+      "opens_at": "2026-10-09T18:40:00+00:00",
+      "deadline": "2026-10-09T19:25:00+00:00",
+      "execution_time": "2026-10-09T19:30:00+00:00",
+      "close_time": "2026-10-09T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-12-r1",
+      "phase": "official",
+      "day": "2026-10-12",
+      "number": 1,
+      "opens_at": "2026-10-09T19:40:00+00:00",
+      "deadline": "2026-10-12T13:10:00+00:00",
+      "execution_time": "2026-10-12T13:30:00+00:00",
+      "close_time": "2026-10-12T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-12-r2",
+      "phase": "official",
+      "day": "2026-10-12",
+      "number": 2,
+      "opens_at": "2026-10-12T13:40:00+00:00",
+      "deadline": "2026-10-12T14:25:00+00:00",
+      "execution_time": "2026-10-12T14:30:00+00:00",
+      "close_time": "2026-10-12T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-12-r3",
+      "phase": "official",
+      "day": "2026-10-12",
+      "number": 3,
+      "opens_at": "2026-10-12T14:40:00+00:00",
+      "deadline": "2026-10-12T15:25:00+00:00",
+      "execution_time": "2026-10-12T15:30:00+00:00",
+      "close_time": "2026-10-12T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-12-r4",
+      "phase": "official",
+      "day": "2026-10-12",
+      "number": 4,
+      "opens_at": "2026-10-12T15:40:00+00:00",
+      "deadline": "2026-10-12T16:25:00+00:00",
+      "execution_time": "2026-10-12T16:30:00+00:00",
+      "close_time": "2026-10-12T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-12-r5",
+      "phase": "official",
+      "day": "2026-10-12",
+      "number": 5,
+      "opens_at": "2026-10-12T16:40:00+00:00",
+      "deadline": "2026-10-12T17:25:00+00:00",
+      "execution_time": "2026-10-12T17:30:00+00:00",
+      "close_time": "2026-10-12T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-12-r6",
+      "phase": "official",
+      "day": "2026-10-12",
+      "number": 6,
+      "opens_at": "2026-10-12T17:40:00+00:00",
+      "deadline": "2026-10-12T18:25:00+00:00",
+      "execution_time": "2026-10-12T18:30:00+00:00",
+      "close_time": "2026-10-12T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-12-r7",
+      "phase": "official",
+      "day": "2026-10-12",
+      "number": 7,
+      "opens_at": "2026-10-12T18:40:00+00:00",
+      "deadline": "2026-10-12T19:25:00+00:00",
+      "execution_time": "2026-10-12T19:30:00+00:00",
+      "close_time": "2026-10-12T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-13-r1",
+      "phase": "official",
+      "day": "2026-10-13",
+      "number": 1,
+      "opens_at": "2026-10-12T19:40:00+00:00",
+      "deadline": "2026-10-13T13:10:00+00:00",
+      "execution_time": "2026-10-13T13:30:00+00:00",
+      "close_time": "2026-10-13T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-13-r2",
+      "phase": "official",
+      "day": "2026-10-13",
+      "number": 2,
+      "opens_at": "2026-10-13T13:40:00+00:00",
+      "deadline": "2026-10-13T14:25:00+00:00",
+      "execution_time": "2026-10-13T14:30:00+00:00",
+      "close_time": "2026-10-13T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-13-r3",
+      "phase": "official",
+      "day": "2026-10-13",
+      "number": 3,
+      "opens_at": "2026-10-13T14:40:00+00:00",
+      "deadline": "2026-10-13T15:25:00+00:00",
+      "execution_time": "2026-10-13T15:30:00+00:00",
+      "close_time": "2026-10-13T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-13-r4",
+      "phase": "official",
+      "day": "2026-10-13",
+      "number": 4,
+      "opens_at": "2026-10-13T15:40:00+00:00",
+      "deadline": "2026-10-13T16:25:00+00:00",
+      "execution_time": "2026-10-13T16:30:00+00:00",
+      "close_time": "2026-10-13T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-13-r5",
+      "phase": "official",
+      "day": "2026-10-13",
+      "number": 5,
+      "opens_at": "2026-10-13T16:40:00+00:00",
+      "deadline": "2026-10-13T17:25:00+00:00",
+      "execution_time": "2026-10-13T17:30:00+00:00",
+      "close_time": "2026-10-13T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-13-r6",
+      "phase": "official",
+      "day": "2026-10-13",
+      "number": 6,
+      "opens_at": "2026-10-13T17:40:00+00:00",
+      "deadline": "2026-10-13T18:25:00+00:00",
+      "execution_time": "2026-10-13T18:30:00+00:00",
+      "close_time": "2026-10-13T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-13-r7",
+      "phase": "official",
+      "day": "2026-10-13",
+      "number": 7,
+      "opens_at": "2026-10-13T18:40:00+00:00",
+      "deadline": "2026-10-13T19:25:00+00:00",
+      "execution_time": "2026-10-13T19:30:00+00:00",
+      "close_time": "2026-10-13T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-14-r1",
+      "phase": "official",
+      "day": "2026-10-14",
+      "number": 1,
+      "opens_at": "2026-10-13T19:40:00+00:00",
+      "deadline": "2026-10-14T13:10:00+00:00",
+      "execution_time": "2026-10-14T13:30:00+00:00",
+      "close_time": "2026-10-14T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-14-r2",
+      "phase": "official",
+      "day": "2026-10-14",
+      "number": 2,
+      "opens_at": "2026-10-14T13:40:00+00:00",
+      "deadline": "2026-10-14T14:25:00+00:00",
+      "execution_time": "2026-10-14T14:30:00+00:00",
+      "close_time": "2026-10-14T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-14-r3",
+      "phase": "official",
+      "day": "2026-10-14",
+      "number": 3,
+      "opens_at": "2026-10-14T14:40:00+00:00",
+      "deadline": "2026-10-14T15:25:00+00:00",
+      "execution_time": "2026-10-14T15:30:00+00:00",
+      "close_time": "2026-10-14T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-14-r4",
+      "phase": "official",
+      "day": "2026-10-14",
+      "number": 4,
+      "opens_at": "2026-10-14T15:40:00+00:00",
+      "deadline": "2026-10-14T16:25:00+00:00",
+      "execution_time": "2026-10-14T16:30:00+00:00",
+      "close_time": "2026-10-14T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-14-r5",
+      "phase": "official",
+      "day": "2026-10-14",
+      "number": 5,
+      "opens_at": "2026-10-14T16:40:00+00:00",
+      "deadline": "2026-10-14T17:25:00+00:00",
+      "execution_time": "2026-10-14T17:30:00+00:00",
+      "close_time": "2026-10-14T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-14-r6",
+      "phase": "official",
+      "day": "2026-10-14",
+      "number": 6,
+      "opens_at": "2026-10-14T17:40:00+00:00",
+      "deadline": "2026-10-14T18:25:00+00:00",
+      "execution_time": "2026-10-14T18:30:00+00:00",
+      "close_time": "2026-10-14T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-14-r7",
+      "phase": "official",
+      "day": "2026-10-14",
+      "number": 7,
+      "opens_at": "2026-10-14T18:40:00+00:00",
+      "deadline": "2026-10-14T19:25:00+00:00",
+      "execution_time": "2026-10-14T19:30:00+00:00",
+      "close_time": "2026-10-14T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-15-r1",
+      "phase": "official",
+      "day": "2026-10-15",
+      "number": 1,
+      "opens_at": "2026-10-14T19:40:00+00:00",
+      "deadline": "2026-10-15T13:10:00+00:00",
+      "execution_time": "2026-10-15T13:30:00+00:00",
+      "close_time": "2026-10-15T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-15-r2",
+      "phase": "official",
+      "day": "2026-10-15",
+      "number": 2,
+      "opens_at": "2026-10-15T13:40:00+00:00",
+      "deadline": "2026-10-15T14:25:00+00:00",
+      "execution_time": "2026-10-15T14:30:00+00:00",
+      "close_time": "2026-10-15T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-15-r3",
+      "phase": "official",
+      "day": "2026-10-15",
+      "number": 3,
+      "opens_at": "2026-10-15T14:40:00+00:00",
+      "deadline": "2026-10-15T15:25:00+00:00",
+      "execution_time": "2026-10-15T15:30:00+00:00",
+      "close_time": "2026-10-15T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-15-r4",
+      "phase": "official",
+      "day": "2026-10-15",
+      "number": 4,
+      "opens_at": "2026-10-15T15:40:00+00:00",
+      "deadline": "2026-10-15T16:25:00+00:00",
+      "execution_time": "2026-10-15T16:30:00+00:00",
+      "close_time": "2026-10-15T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-15-r5",
+      "phase": "official",
+      "day": "2026-10-15",
+      "number": 5,
+      "opens_at": "2026-10-15T16:40:00+00:00",
+      "deadline": "2026-10-15T17:25:00+00:00",
+      "execution_time": "2026-10-15T17:30:00+00:00",
+      "close_time": "2026-10-15T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-15-r6",
+      "phase": "official",
+      "day": "2026-10-15",
+      "number": 6,
+      "opens_at": "2026-10-15T17:40:00+00:00",
+      "deadline": "2026-10-15T18:25:00+00:00",
+      "execution_time": "2026-10-15T18:30:00+00:00",
+      "close_time": "2026-10-15T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-15-r7",
+      "phase": "official",
+      "day": "2026-10-15",
+      "number": 7,
+      "opens_at": "2026-10-15T18:40:00+00:00",
+      "deadline": "2026-10-15T19:25:00+00:00",
+      "execution_time": "2026-10-15T19:30:00+00:00",
+      "close_time": "2026-10-15T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-16-r1",
+      "phase": "official",
+      "day": "2026-10-16",
+      "number": 1,
+      "opens_at": "2026-10-15T19:40:00+00:00",
+      "deadline": "2026-10-16T13:10:00+00:00",
+      "execution_time": "2026-10-16T13:30:00+00:00",
+      "close_time": "2026-10-16T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-16-r2",
+      "phase": "official",
+      "day": "2026-10-16",
+      "number": 2,
+      "opens_at": "2026-10-16T13:40:00+00:00",
+      "deadline": "2026-10-16T14:25:00+00:00",
+      "execution_time": "2026-10-16T14:30:00+00:00",
+      "close_time": "2026-10-16T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-16-r3",
+      "phase": "official",
+      "day": "2026-10-16",
+      "number": 3,
+      "opens_at": "2026-10-16T14:40:00+00:00",
+      "deadline": "2026-10-16T15:25:00+00:00",
+      "execution_time": "2026-10-16T15:30:00+00:00",
+      "close_time": "2026-10-16T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-16-r4",
+      "phase": "official",
+      "day": "2026-10-16",
+      "number": 4,
+      "opens_at": "2026-10-16T15:40:00+00:00",
+      "deadline": "2026-10-16T16:25:00+00:00",
+      "execution_time": "2026-10-16T16:30:00+00:00",
+      "close_time": "2026-10-16T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-16-r5",
+      "phase": "official",
+      "day": "2026-10-16",
+      "number": 5,
+      "opens_at": "2026-10-16T16:40:00+00:00",
+      "deadline": "2026-10-16T17:25:00+00:00",
+      "execution_time": "2026-10-16T17:30:00+00:00",
+      "close_time": "2026-10-16T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-16-r6",
+      "phase": "official",
+      "day": "2026-10-16",
+      "number": 6,
+      "opens_at": "2026-10-16T17:40:00+00:00",
+      "deadline": "2026-10-16T18:25:00+00:00",
+      "execution_time": "2026-10-16T18:30:00+00:00",
+      "close_time": "2026-10-16T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-16-r7",
+      "phase": "official",
+      "day": "2026-10-16",
+      "number": 7,
+      "opens_at": "2026-10-16T18:40:00+00:00",
+      "deadline": "2026-10-16T19:25:00+00:00",
+      "execution_time": "2026-10-16T19:30:00+00:00",
+      "close_time": "2026-10-16T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-19-r1",
+      "phase": "official",
+      "day": "2026-10-19",
+      "number": 1,
+      "opens_at": "2026-10-16T19:40:00+00:00",
+      "deadline": "2026-10-19T13:10:00+00:00",
+      "execution_time": "2026-10-19T13:30:00+00:00",
+      "close_time": "2026-10-19T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-19-r2",
+      "phase": "official",
+      "day": "2026-10-19",
+      "number": 2,
+      "opens_at": "2026-10-19T13:40:00+00:00",
+      "deadline": "2026-10-19T14:25:00+00:00",
+      "execution_time": "2026-10-19T14:30:00+00:00",
+      "close_time": "2026-10-19T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-19-r3",
+      "phase": "official",
+      "day": "2026-10-19",
+      "number": 3,
+      "opens_at": "2026-10-19T14:40:00+00:00",
+      "deadline": "2026-10-19T15:25:00+00:00",
+      "execution_time": "2026-10-19T15:30:00+00:00",
+      "close_time": "2026-10-19T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-19-r4",
+      "phase": "official",
+      "day": "2026-10-19",
+      "number": 4,
+      "opens_at": "2026-10-19T15:40:00+00:00",
+      "deadline": "2026-10-19T16:25:00+00:00",
+      "execution_time": "2026-10-19T16:30:00+00:00",
+      "close_time": "2026-10-19T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-19-r5",
+      "phase": "official",
+      "day": "2026-10-19",
+      "number": 5,
+      "opens_at": "2026-10-19T16:40:00+00:00",
+      "deadline": "2026-10-19T17:25:00+00:00",
+      "execution_time": "2026-10-19T17:30:00+00:00",
+      "close_time": "2026-10-19T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-19-r6",
+      "phase": "official",
+      "day": "2026-10-19",
+      "number": 6,
+      "opens_at": "2026-10-19T17:40:00+00:00",
+      "deadline": "2026-10-19T18:25:00+00:00",
+      "execution_time": "2026-10-19T18:30:00+00:00",
+      "close_time": "2026-10-19T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-19-r7",
+      "phase": "official",
+      "day": "2026-10-19",
+      "number": 7,
+      "opens_at": "2026-10-19T18:40:00+00:00",
+      "deadline": "2026-10-19T19:25:00+00:00",
+      "execution_time": "2026-10-19T19:30:00+00:00",
+      "close_time": "2026-10-19T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-20-r1",
+      "phase": "official",
+      "day": "2026-10-20",
+      "number": 1,
+      "opens_at": "2026-10-19T19:40:00+00:00",
+      "deadline": "2026-10-20T13:10:00+00:00",
+      "execution_time": "2026-10-20T13:30:00+00:00",
+      "close_time": "2026-10-20T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-20-r2",
+      "phase": "official",
+      "day": "2026-10-20",
+      "number": 2,
+      "opens_at": "2026-10-20T13:40:00+00:00",
+      "deadline": "2026-10-20T14:25:00+00:00",
+      "execution_time": "2026-10-20T14:30:00+00:00",
+      "close_time": "2026-10-20T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-20-r3",
+      "phase": "official",
+      "day": "2026-10-20",
+      "number": 3,
+      "opens_at": "2026-10-20T14:40:00+00:00",
+      "deadline": "2026-10-20T15:25:00+00:00",
+      "execution_time": "2026-10-20T15:30:00+00:00",
+      "close_time": "2026-10-20T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-20-r4",
+      "phase": "official",
+      "day": "2026-10-20",
+      "number": 4,
+      "opens_at": "2026-10-20T15:40:00+00:00",
+      "deadline": "2026-10-20T16:25:00+00:00",
+      "execution_time": "2026-10-20T16:30:00+00:00",
+      "close_time": "2026-10-20T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-20-r5",
+      "phase": "official",
+      "day": "2026-10-20",
+      "number": 5,
+      "opens_at": "2026-10-20T16:40:00+00:00",
+      "deadline": "2026-10-20T17:25:00+00:00",
+      "execution_time": "2026-10-20T17:30:00+00:00",
+      "close_time": "2026-10-20T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-20-r6",
+      "phase": "official",
+      "day": "2026-10-20",
+      "number": 6,
+      "opens_at": "2026-10-20T17:40:00+00:00",
+      "deadline": "2026-10-20T18:25:00+00:00",
+      "execution_time": "2026-10-20T18:30:00+00:00",
+      "close_time": "2026-10-20T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-20-r7",
+      "phase": "official",
+      "day": "2026-10-20",
+      "number": 7,
+      "opens_at": "2026-10-20T18:40:00+00:00",
+      "deadline": "2026-10-20T19:25:00+00:00",
+      "execution_time": "2026-10-20T19:30:00+00:00",
+      "close_time": "2026-10-20T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-21-r1",
+      "phase": "official",
+      "day": "2026-10-21",
+      "number": 1,
+      "opens_at": "2026-10-20T19:40:00+00:00",
+      "deadline": "2026-10-21T13:10:00+00:00",
+      "execution_time": "2026-10-21T13:30:00+00:00",
+      "close_time": "2026-10-21T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-21-r2",
+      "phase": "official",
+      "day": "2026-10-21",
+      "number": 2,
+      "opens_at": "2026-10-21T13:40:00+00:00",
+      "deadline": "2026-10-21T14:25:00+00:00",
+      "execution_time": "2026-10-21T14:30:00+00:00",
+      "close_time": "2026-10-21T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-21-r3",
+      "phase": "official",
+      "day": "2026-10-21",
+      "number": 3,
+      "opens_at": "2026-10-21T14:40:00+00:00",
+      "deadline": "2026-10-21T15:25:00+00:00",
+      "execution_time": "2026-10-21T15:30:00+00:00",
+      "close_time": "2026-10-21T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-21-r4",
+      "phase": "official",
+      "day": "2026-10-21",
+      "number": 4,
+      "opens_at": "2026-10-21T15:40:00+00:00",
+      "deadline": "2026-10-21T16:25:00+00:00",
+      "execution_time": "2026-10-21T16:30:00+00:00",
+      "close_time": "2026-10-21T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-21-r5",
+      "phase": "official",
+      "day": "2026-10-21",
+      "number": 5,
+      "opens_at": "2026-10-21T16:40:00+00:00",
+      "deadline": "2026-10-21T17:25:00+00:00",
+      "execution_time": "2026-10-21T17:30:00+00:00",
+      "close_time": "2026-10-21T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-21-r6",
+      "phase": "official",
+      "day": "2026-10-21",
+      "number": 6,
+      "opens_at": "2026-10-21T17:40:00+00:00",
+      "deadline": "2026-10-21T18:25:00+00:00",
+      "execution_time": "2026-10-21T18:30:00+00:00",
+      "close_time": "2026-10-21T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-21-r7",
+      "phase": "official",
+      "day": "2026-10-21",
+      "number": 7,
+      "opens_at": "2026-10-21T18:40:00+00:00",
+      "deadline": "2026-10-21T19:25:00+00:00",
+      "execution_time": "2026-10-21T19:30:00+00:00",
+      "close_time": "2026-10-21T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-22-r1",
+      "phase": "official",
+      "day": "2026-10-22",
+      "number": 1,
+      "opens_at": "2026-10-21T19:40:00+00:00",
+      "deadline": "2026-10-22T13:10:00+00:00",
+      "execution_time": "2026-10-22T13:30:00+00:00",
+      "close_time": "2026-10-22T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-22-r2",
+      "phase": "official",
+      "day": "2026-10-22",
+      "number": 2,
+      "opens_at": "2026-10-22T13:40:00+00:00",
+      "deadline": "2026-10-22T14:25:00+00:00",
+      "execution_time": "2026-10-22T14:30:00+00:00",
+      "close_time": "2026-10-22T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-22-r3",
+      "phase": "official",
+      "day": "2026-10-22",
+      "number": 3,
+      "opens_at": "2026-10-22T14:40:00+00:00",
+      "deadline": "2026-10-22T15:25:00+00:00",
+      "execution_time": "2026-10-22T15:30:00+00:00",
+      "close_time": "2026-10-22T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-22-r4",
+      "phase": "official",
+      "day": "2026-10-22",
+      "number": 4,
+      "opens_at": "2026-10-22T15:40:00+00:00",
+      "deadline": "2026-10-22T16:25:00+00:00",
+      "execution_time": "2026-10-22T16:30:00+00:00",
+      "close_time": "2026-10-22T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-22-r5",
+      "phase": "official",
+      "day": "2026-10-22",
+      "number": 5,
+      "opens_at": "2026-10-22T16:40:00+00:00",
+      "deadline": "2026-10-22T17:25:00+00:00",
+      "execution_time": "2026-10-22T17:30:00+00:00",
+      "close_time": "2026-10-22T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-22-r6",
+      "phase": "official",
+      "day": "2026-10-22",
+      "number": 6,
+      "opens_at": "2026-10-22T17:40:00+00:00",
+      "deadline": "2026-10-22T18:25:00+00:00",
+      "execution_time": "2026-10-22T18:30:00+00:00",
+      "close_time": "2026-10-22T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-22-r7",
+      "phase": "official",
+      "day": "2026-10-22",
+      "number": 7,
+      "opens_at": "2026-10-22T18:40:00+00:00",
+      "deadline": "2026-10-22T19:25:00+00:00",
+      "execution_time": "2026-10-22T19:30:00+00:00",
+      "close_time": "2026-10-22T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-23-r1",
+      "phase": "official",
+      "day": "2026-10-23",
+      "number": 1,
+      "opens_at": "2026-10-22T19:40:00+00:00",
+      "deadline": "2026-10-23T13:10:00+00:00",
+      "execution_time": "2026-10-23T13:30:00+00:00",
+      "close_time": "2026-10-23T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-23-r2",
+      "phase": "official",
+      "day": "2026-10-23",
+      "number": 2,
+      "opens_at": "2026-10-23T13:40:00+00:00",
+      "deadline": "2026-10-23T14:25:00+00:00",
+      "execution_time": "2026-10-23T14:30:00+00:00",
+      "close_time": "2026-10-23T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-23-r3",
+      "phase": "official",
+      "day": "2026-10-23",
+      "number": 3,
+      "opens_at": "2026-10-23T14:40:00+00:00",
+      "deadline": "2026-10-23T15:25:00+00:00",
+      "execution_time": "2026-10-23T15:30:00+00:00",
+      "close_time": "2026-10-23T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-23-r4",
+      "phase": "official",
+      "day": "2026-10-23",
+      "number": 4,
+      "opens_at": "2026-10-23T15:40:00+00:00",
+      "deadline": "2026-10-23T16:25:00+00:00",
+      "execution_time": "2026-10-23T16:30:00+00:00",
+      "close_time": "2026-10-23T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-23-r5",
+      "phase": "official",
+      "day": "2026-10-23",
+      "number": 5,
+      "opens_at": "2026-10-23T16:40:00+00:00",
+      "deadline": "2026-10-23T17:25:00+00:00",
+      "execution_time": "2026-10-23T17:30:00+00:00",
+      "close_time": "2026-10-23T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-23-r6",
+      "phase": "official",
+      "day": "2026-10-23",
+      "number": 6,
+      "opens_at": "2026-10-23T17:40:00+00:00",
+      "deadline": "2026-10-23T18:25:00+00:00",
+      "execution_time": "2026-10-23T18:30:00+00:00",
+      "close_time": "2026-10-23T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-23-r7",
+      "phase": "official",
+      "day": "2026-10-23",
+      "number": 7,
+      "opens_at": "2026-10-23T18:40:00+00:00",
+      "deadline": "2026-10-23T19:25:00+00:00",
+      "execution_time": "2026-10-23T19:30:00+00:00",
+      "close_time": "2026-10-23T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-26-r1",
+      "phase": "official",
+      "day": "2026-10-26",
+      "number": 1,
+      "opens_at": "2026-10-23T19:40:00+00:00",
+      "deadline": "2026-10-26T13:10:00+00:00",
+      "execution_time": "2026-10-26T13:30:00+00:00",
+      "close_time": "2026-10-26T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-26-r2",
+      "phase": "official",
+      "day": "2026-10-26",
+      "number": 2,
+      "opens_at": "2026-10-26T13:40:00+00:00",
+      "deadline": "2026-10-26T14:25:00+00:00",
+      "execution_time": "2026-10-26T14:30:00+00:00",
+      "close_time": "2026-10-26T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-26-r3",
+      "phase": "official",
+      "day": "2026-10-26",
+      "number": 3,
+      "opens_at": "2026-10-26T14:40:00+00:00",
+      "deadline": "2026-10-26T15:25:00+00:00",
+      "execution_time": "2026-10-26T15:30:00+00:00",
+      "close_time": "2026-10-26T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-26-r4",
+      "phase": "official",
+      "day": "2026-10-26",
+      "number": 4,
+      "opens_at": "2026-10-26T15:40:00+00:00",
+      "deadline": "2026-10-26T16:25:00+00:00",
+      "execution_time": "2026-10-26T16:30:00+00:00",
+      "close_time": "2026-10-26T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-26-r5",
+      "phase": "official",
+      "day": "2026-10-26",
+      "number": 5,
+      "opens_at": "2026-10-26T16:40:00+00:00",
+      "deadline": "2026-10-26T17:25:00+00:00",
+      "execution_time": "2026-10-26T17:30:00+00:00",
+      "close_time": "2026-10-26T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-26-r6",
+      "phase": "official",
+      "day": "2026-10-26",
+      "number": 6,
+      "opens_at": "2026-10-26T17:40:00+00:00",
+      "deadline": "2026-10-26T18:25:00+00:00",
+      "execution_time": "2026-10-26T18:30:00+00:00",
+      "close_time": "2026-10-26T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-26-r7",
+      "phase": "official",
+      "day": "2026-10-26",
+      "number": 7,
+      "opens_at": "2026-10-26T18:40:00+00:00",
+      "deadline": "2026-10-26T19:25:00+00:00",
+      "execution_time": "2026-10-26T19:30:00+00:00",
+      "close_time": "2026-10-26T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-27-r1",
+      "phase": "official",
+      "day": "2026-10-27",
+      "number": 1,
+      "opens_at": "2026-10-26T19:40:00+00:00",
+      "deadline": "2026-10-27T13:10:00+00:00",
+      "execution_time": "2026-10-27T13:30:00+00:00",
+      "close_time": "2026-10-27T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-27-r2",
+      "phase": "official",
+      "day": "2026-10-27",
+      "number": 2,
+      "opens_at": "2026-10-27T13:40:00+00:00",
+      "deadline": "2026-10-27T14:25:00+00:00",
+      "execution_time": "2026-10-27T14:30:00+00:00",
+      "close_time": "2026-10-27T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-27-r3",
+      "phase": "official",
+      "day": "2026-10-27",
+      "number": 3,
+      "opens_at": "2026-10-27T14:40:00+00:00",
+      "deadline": "2026-10-27T15:25:00+00:00",
+      "execution_time": "2026-10-27T15:30:00+00:00",
+      "close_time": "2026-10-27T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-27-r4",
+      "phase": "official",
+      "day": "2026-10-27",
+      "number": 4,
+      "opens_at": "2026-10-27T15:40:00+00:00",
+      "deadline": "2026-10-27T16:25:00+00:00",
+      "execution_time": "2026-10-27T16:30:00+00:00",
+      "close_time": "2026-10-27T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-27-r5",
+      "phase": "official",
+      "day": "2026-10-27",
+      "number": 5,
+      "opens_at": "2026-10-27T16:40:00+00:00",
+      "deadline": "2026-10-27T17:25:00+00:00",
+      "execution_time": "2026-10-27T17:30:00+00:00",
+      "close_time": "2026-10-27T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-27-r6",
+      "phase": "official",
+      "day": "2026-10-27",
+      "number": 6,
+      "opens_at": "2026-10-27T17:40:00+00:00",
+      "deadline": "2026-10-27T18:25:00+00:00",
+      "execution_time": "2026-10-27T18:30:00+00:00",
+      "close_time": "2026-10-27T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-27-r7",
+      "phase": "official",
+      "day": "2026-10-27",
+      "number": 7,
+      "opens_at": "2026-10-27T18:40:00+00:00",
+      "deadline": "2026-10-27T19:25:00+00:00",
+      "execution_time": "2026-10-27T19:30:00+00:00",
+      "close_time": "2026-10-27T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-28-r1",
+      "phase": "official",
+      "day": "2026-10-28",
+      "number": 1,
+      "opens_at": "2026-10-27T19:40:00+00:00",
+      "deadline": "2026-10-28T13:10:00+00:00",
+      "execution_time": "2026-10-28T13:30:00+00:00",
+      "close_time": "2026-10-28T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-28-r2",
+      "phase": "official",
+      "day": "2026-10-28",
+      "number": 2,
+      "opens_at": "2026-10-28T13:40:00+00:00",
+      "deadline": "2026-10-28T14:25:00+00:00",
+      "execution_time": "2026-10-28T14:30:00+00:00",
+      "close_time": "2026-10-28T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-28-r3",
+      "phase": "official",
+      "day": "2026-10-28",
+      "number": 3,
+      "opens_at": "2026-10-28T14:40:00+00:00",
+      "deadline": "2026-10-28T15:25:00+00:00",
+      "execution_time": "2026-10-28T15:30:00+00:00",
+      "close_time": "2026-10-28T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-28-r4",
+      "phase": "official",
+      "day": "2026-10-28",
+      "number": 4,
+      "opens_at": "2026-10-28T15:40:00+00:00",
+      "deadline": "2026-10-28T16:25:00+00:00",
+      "execution_time": "2026-10-28T16:30:00+00:00",
+      "close_time": "2026-10-28T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-28-r5",
+      "phase": "official",
+      "day": "2026-10-28",
+      "number": 5,
+      "opens_at": "2026-10-28T16:40:00+00:00",
+      "deadline": "2026-10-28T17:25:00+00:00",
+      "execution_time": "2026-10-28T17:30:00+00:00",
+      "close_time": "2026-10-28T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-28-r6",
+      "phase": "official",
+      "day": "2026-10-28",
+      "number": 6,
+      "opens_at": "2026-10-28T17:40:00+00:00",
+      "deadline": "2026-10-28T18:25:00+00:00",
+      "execution_time": "2026-10-28T18:30:00+00:00",
+      "close_time": "2026-10-28T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-28-r7",
+      "phase": "official",
+      "day": "2026-10-28",
+      "number": 7,
+      "opens_at": "2026-10-28T18:40:00+00:00",
+      "deadline": "2026-10-28T19:25:00+00:00",
+      "execution_time": "2026-10-28T19:30:00+00:00",
+      "close_time": "2026-10-28T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-29-r1",
+      "phase": "official",
+      "day": "2026-10-29",
+      "number": 1,
+      "opens_at": "2026-10-28T19:40:00+00:00",
+      "deadline": "2026-10-29T13:10:00+00:00",
+      "execution_time": "2026-10-29T13:30:00+00:00",
+      "close_time": "2026-10-29T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-29-r2",
+      "phase": "official",
+      "day": "2026-10-29",
+      "number": 2,
+      "opens_at": "2026-10-29T13:40:00+00:00",
+      "deadline": "2026-10-29T14:25:00+00:00",
+      "execution_time": "2026-10-29T14:30:00+00:00",
+      "close_time": "2026-10-29T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-29-r3",
+      "phase": "official",
+      "day": "2026-10-29",
+      "number": 3,
+      "opens_at": "2026-10-29T14:40:00+00:00",
+      "deadline": "2026-10-29T15:25:00+00:00",
+      "execution_time": "2026-10-29T15:30:00+00:00",
+      "close_time": "2026-10-29T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-29-r4",
+      "phase": "official",
+      "day": "2026-10-29",
+      "number": 4,
+      "opens_at": "2026-10-29T15:40:00+00:00",
+      "deadline": "2026-10-29T16:25:00+00:00",
+      "execution_time": "2026-10-29T16:30:00+00:00",
+      "close_time": "2026-10-29T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-29-r5",
+      "phase": "official",
+      "day": "2026-10-29",
+      "number": 5,
+      "opens_at": "2026-10-29T16:40:00+00:00",
+      "deadline": "2026-10-29T17:25:00+00:00",
+      "execution_time": "2026-10-29T17:30:00+00:00",
+      "close_time": "2026-10-29T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-29-r6",
+      "phase": "official",
+      "day": "2026-10-29",
+      "number": 6,
+      "opens_at": "2026-10-29T17:40:00+00:00",
+      "deadline": "2026-10-29T18:25:00+00:00",
+      "execution_time": "2026-10-29T18:30:00+00:00",
+      "close_time": "2026-10-29T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-29-r7",
+      "phase": "official",
+      "day": "2026-10-29",
+      "number": 7,
+      "opens_at": "2026-10-29T18:40:00+00:00",
+      "deadline": "2026-10-29T19:25:00+00:00",
+      "execution_time": "2026-10-29T19:30:00+00:00",
+      "close_time": "2026-10-29T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-30-r1",
+      "phase": "official",
+      "day": "2026-10-30",
+      "number": 1,
+      "opens_at": "2026-10-29T19:40:00+00:00",
+      "deadline": "2026-10-30T13:10:00+00:00",
+      "execution_time": "2026-10-30T13:30:00+00:00",
+      "close_time": "2026-10-30T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-30-r2",
+      "phase": "official",
+      "day": "2026-10-30",
+      "number": 2,
+      "opens_at": "2026-10-30T13:40:00+00:00",
+      "deadline": "2026-10-30T14:25:00+00:00",
+      "execution_time": "2026-10-30T14:30:00+00:00",
+      "close_time": "2026-10-30T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-30-r3",
+      "phase": "official",
+      "day": "2026-10-30",
+      "number": 3,
+      "opens_at": "2026-10-30T14:40:00+00:00",
+      "deadline": "2026-10-30T15:25:00+00:00",
+      "execution_time": "2026-10-30T15:30:00+00:00",
+      "close_time": "2026-10-30T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-30-r4",
+      "phase": "official",
+      "day": "2026-10-30",
+      "number": 4,
+      "opens_at": "2026-10-30T15:40:00+00:00",
+      "deadline": "2026-10-30T16:25:00+00:00",
+      "execution_time": "2026-10-30T16:30:00+00:00",
+      "close_time": "2026-10-30T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-30-r5",
+      "phase": "official",
+      "day": "2026-10-30",
+      "number": 5,
+      "opens_at": "2026-10-30T16:40:00+00:00",
+      "deadline": "2026-10-30T17:25:00+00:00",
+      "execution_time": "2026-10-30T17:30:00+00:00",
+      "close_time": "2026-10-30T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-30-r6",
+      "phase": "official",
+      "day": "2026-10-30",
+      "number": 6,
+      "opens_at": "2026-10-30T17:40:00+00:00",
+      "deadline": "2026-10-30T18:25:00+00:00",
+      "execution_time": "2026-10-30T18:30:00+00:00",
+      "close_time": "2026-10-30T20:00:00+00:00",
+      "status": "SCHEDULED"
+    },
+    {
+      "id": "official-2026-10-30-r7",
+      "phase": "official",
+      "day": "2026-10-30",
+      "number": 7,
+      "opens_at": "2026-10-30T18:40:00+00:00",
+      "deadline": "2026-10-30T19:25:00+00:00",
+      "execution_time": "2026-10-30T19:30:00+00:00",
+      "close_time": "2026-10-30T20:00:00+00:00",
+      "status": "SCHEDULED"
+    }
+  ],
+  "submission_window_version": "previous-execution-plus10-previous-trading-day-r1-v1"
+}
+
+
+PRIOR REVIEW/AGGREGATE orchestration/ruflo/runs/v5_local_repairs_unsent_review_20261004/workers/operations_fixed_review/response.json SHA256 eb5e5cfcc57c71978db071ec609a1ed1d8290826b6ad1ea55345fcac5064ce94
+{
+  "status": "completed",
+  "summary": "거절. 이전 결함의 수정은 확인했지만, 실행 의존성과 전역 예산 상태가 패킷에 없어 정확한 실행 전 독립 검토를 완료할 수 없습니다. 정적 읽기·해시 확인만 수행했습니다.",
+  "findings": [
+    "복사된 driver·guard·launcher·watchdog·bootstrap·agent·journal·budget·schema의 SHA256은 등록값과 일치합니다. 전체 패킷 digest의 산출 규칙은 제공되지 않아 집계 해시는 독립 재현하지 못했습니다.",
+    "이전 지적은 소스에서 수정됐습니다: journal의 마감 조건은 opens_at≤asof<deadline이며, driver는 정확한 마감 HOLD, 계좌 상태 복원, 중단 없는 참조 실행, 캐시 변조 거부, 최초 invalid 기록의 불대체, JSON Schema 검사를 포함합니다.",
+    "차단 근거: driver.py:10–17,37–38과 guard.py는 패킷에 없는 ledger.rebalance, LegacyGuard, kit.contracts, schedule 등을 사용합니다. 해시 목록만으로 수수료·현금·NAV 계산, 공식 일정, 레거시 예산 집행의 실제 구현을 검증할 수 없습니다.",
+    "전역 상한은 account 128·fit 4·forecast_origin 2400·LLM 80·43200초, 후보 등록은 account 3·fit/forecast/LLM 0·300초입니다. 예약·감시 장벽은 구현됐으나 science_ledger가 없어 누적 사용량과 잔여 예산은 확인할 수 없습니다.",
+    "agent는 완료·가용 시각≤as_of, 140개 bar 순서, 계좌 신선도와 비중 범위를 검사합니다. 가격은 합성 fixture이며 실제 공급자 가용성·공식 거래 달력을 입증하지 않습니다. 수수료율 .001과 가격×주식수 계산 검사는 계획돼 있으나 핵심 rebalance 구현은 누락됐습니다.",
+    "학습·보정·성능 비교 없는 운영 fixture이므로 purged folds와 모델 ablation은 비적용입니다. tests.json의 PASS는 역사적 보고이며, 해당 파일도 3계좌 비교 미실행을 명시합니다. 이번 검토에서 실행·학습·API 호출·쓰기를 하지 않았으며 런타임 성공을 주장하지 않습니다."
+  ],
+  "sources": [
+    "inputs/registration.json",
+    "inputs/budget.json",
+    "inputs/driver.py:10",
+    "inputs/driver.py:43",
+    "inputs/driver.py:84",
+    "inputs/journal.py:18",
+    "inputs/agent.py",
+    "inputs/guard.py",
+    "inputs/launcher.py:20",
+    "inputs/tests.json",
+    "inputs/prior_review.json"
+  ],
+  "decision": "reject",
+  "reviewed_artifact_digest": "05e8b926f856cc4419d113d9f69aa7e4875943c412d37e3dcaa046d5937bef09"
+}

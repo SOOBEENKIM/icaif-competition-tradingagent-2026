@@ -1,0 +1,104 @@
+ICAIF 공식 운영 — 기존 후보 보존, 0원 CPU 실행
+
+이 폴더는 연구 서비스와 별개의 공식 운영 경로다.
+후보 runtime_partial_add50_conviction_reserve2와 원본 71개 추론 파일은 변경하지 않았다.
+모델 identity: 25e1475c1a1e302f921c1c69d6aa1e20cfc19f0a15dd8dbc934d208be3dd3e36
+최종 준비 판정은 readiness.json, 현재 실행 상태는 state/status.json을 확인한다.
+단순히 폴더가 존재하거나 대시보드가 켜진 사실은 실제 제출 실행을 뜻하지 않는다.
+
+1. 서비스
+icaif-official.service는 사용자 systemd에 등록된다. 작업 위치와 Python은 절대 경로로
+고정하며 CUDA를 숨겨 CPU만 사용한다. linger=yes인 워크스테이션에서는 터미널 및
+SSH 종료와 관계없이 실행된다. 전원·인터넷 유지가 필요하며 실패·한도·계정 오류 때
+제출을 강행하지 않는다. icaif-research.service는 계속 inactive/disabled로 둔다.
+
+작업 폴더:
+/home/ssd-990/soobeenkim/icaif_competition_tradingagent_2026/operations/official-20261012
+
+상태:
+systemctl --user status icaif-official.service --no-pager
+위 폴더에서 .venv/bin/python -B control.py status
+
+중지:
+systemctl --user stop icaif-official.service
+
+업로드 없는 실행:
+위 폴더에서 .venv/bin/python -B control.py dry-run
+
+실제 자동 제출 시작:
+위 폴더에서 .venv/bin/python -B control.py production
+이 명령은 준비 검사를 확인하고 서비스 모드를 production으로 바꾼다.
+다음 유효 라운드부터 실제 업로드할 수 있다. dry_run과 production의 계좌·판단·
+checkpoint는 서로 다른 폴더에 저장하며 시험에서 만든 비중을 그대로 제출하지 않는다.
+수정된 코드를 실행하면 기존 준비 검증 및 상태와 일치하는지 검사하고 불일치 시 멈춘다.
+
+2. 인증
+private/credentials.json의 네 항목만 로컬에서 입력한다.
+CODABENCH_TOKEN: 대회 플랫폼 API 토큰
+TWELVEDATA_API_KEY: 무료 Basic 데이터 API 키
+team_id, team_token: 등록 시 발급된 기존 팀 인증
+키를 채팅·명령 인자·Git·공개 보고서에 복사하지 않는다.
+프로그램이 만드는 private/native_team_credentials.json은 공식 클라이언트가 요구하는
+계정/프로필 연결용이며 원래 팀 토큰을 그대로 사용한다. 신규 등록이나 토큰 재발급을
+자동으로 시도하지 않는다. 인증·상태 파일은 0600, private 디렉터리는 0700이다.
+
+3. 매 라운드
+공식 일정·계좌 조회 → 무료 데이터 한도 확인 → 완료 일봉/분봉과 수신 시각 검증 →
+기존 CPU 모델과 보조 모델 → 위험·비용·거래 예산 → 30개 목표 비중 검증 →
+TRADE이면 decision.json 업로드, HOLD이면 미제출 → 원래 영수증과 체결 계좌 조회 →
+실제 수수료/거래량에 연결된 모델 checkpoint 저장.
+실행기와 데이터 수집은 LLM API를 호출하지 않는다. 기존 규칙과 동치인 fallback을 쓴다.
+첫 라운드는 마감 30분 전, 나머지는 마감 15분 전부터 입력을 수집한다.
+2026-10-12 첫 라운드는 사용자의 즉시 JSON 제출 지시에 따라 이 기본 수집 시각보다
+일찍 처리한다. submit_first_round_now.py는 공식 OPEN 창에서만 첫 라운드 하나를
+처리하고 동일 production checkpoint를 남긴다. 이후 서비스는 접수된 원래 제출을
+확인하며 같은 라운드에 새 파일을 제출하지 않는다. 실제 결과는
+state/first-round-submission.json과 공식 서버 영수증으로 확인한다.
+완료 전환 이후에도 데이터·계좌·마감 조건을 매번 다시 확인한다.
+같은 라운드에 두 번째 교체 제출을 만들지 않는다. 불명확 제출은 원본 bytes와
+클라이언트 checkpoint를 보존하고 수동 확인 상태로 멈춘다.
+
+4. 2026-10-12 첫날의 한국시간(대회 중 미국 EDT, 한국과 13시간 차이)
+라운드 1: 10/12 22:10 이전 제출, 22:30 체결
+라운드 2: 10/12 23:25 이전 제출, 23:30 체결
+라운드 3: 10/13 00:25 이전 제출, 00:30 체결
+라운드 4: 10/13 01:25 이전 제출, 01:30 체결
+라운드 5: 10/13 02:25 이전 제출, 02:30 체결
+라운드 6: 10/13 03:25 이전 제출, 03:30 체결
+라운드 7: 10/13 04:25 이전 제출, 04:30 체결
+최종 판단은 이 표보다 공식 서버의 매 라운드 일정과 취소 상태를 우선한다.
+10/30 미국 장 마감 이후의 최종 재현 자료 제출은 별도다. 이 서비스는 등록·Validation·
+최종 자료 업로드를 허용하지 않는다. 사후 제출 마감은 11/4 13:59 KST(미국 EST)다.
+
+5. 운영 한계와 복구
+상태 파일 또는 원장을 지워 복구하지 않는다. private 폴더 전체를 비공개로 보존한다.
+프로그램/모델이 바뀌거나 이미 투자된 공식 계좌에 대응하는 모델 상태가 없으면 멈춘다.
+네트워크/계정/입력 오류가 발생하면 state/status.json과 서비스 상태를 먼저 확인한다.
+2026-10-24 복구부터 supervise_official.py가 변경하지 않은 official_runner.py를 실행한다.
+공식 클라이언트의 통신 재시도 소진 오류가 현재 자식 실행에서 발생했고, 저장된 모든
+제출 작업이 finished일 때만 60·120·240·300초(이후 300초) 간격으로 다시 실행한다.
+새 실행은 기존 계좌·checkpoint·모델 identity·준비 검증·공식 마감을 모두 다시 검사한다.
+state/status.json의 '통신 복구 대기'는 정상 라운드 판단 또는 정상 HOLD가 아니다.
+미완료 제출, 인증·무료 데이터 한도·환경·입력 오류는 계속 수동 확인 대상으로 중지한다.
+따라서 데이터 제공자 오류를 포함한 모든 종류의 장애가 자동 복구된다는 뜻은 아니다.
+원본 실행기·runtime_support.py·모델·정책 설정은 변경하지 않았으며 배포 identity도 같다.
+운영 감시 기능과 서비스 진입점 변경의 검증 기록은 state/recovery-20261024에 보존한다.
+누락되거나 지연된 라운드는 과거 비중을 재전송해 메우지 않는다.
+입력 가격과 미래 주최 체결가가 동일함을 보장하지 않으며 실제 계좌는 주최 응답으로
+복구한다. 외부 데이터 공시와 재배포 제한은 DATA_AND_LLM_DISCLOSURE_KO.txt를 따른다.
+
+6. 재현 및 점검
+.venv는 이 폴더의 누락 패키지와 프로젝트 기본 .venv의 CPU 추론 패키지를 함께 사용한다.
+requirements-runtime.lock.txt에 실제 버전을 기록했다. 기존 연구 환경에는 설치하지 않았다.
+서비스 시작 전에 verify_environment.py로 해당 버전을 다시 검사하며, 불일치 시 멈춘다.
+New_tradingagent_2026는 제출 실행기의 입력 경로에 포함되지 않는다. 새 모델 작업은
+자체 가상환경을 사용하고 부모 프로젝트의 .venv와 보존 후보 파일을 수정하지 않는다.
+verify_offline.py: 마감·중복·계좌 변경·HOLD·복구·0원 경로의 네트워크 없는 검사.
+verify_candidate_replay.py: 저장 181결정을 같은 Linux의 원본/0원 경로로 대조하고,
+Mac 저장 원장과의 수치 이식 차이를 별도 기록. 신규 성과/미관측 시험이 아니다.
+이전 6.020%를 공식 점수나 미래 수익으로 표현하지 않는다.
+
+공식 근거:
+https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/rules.md
+https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/guide.md
+https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/llm_and_external_data.md

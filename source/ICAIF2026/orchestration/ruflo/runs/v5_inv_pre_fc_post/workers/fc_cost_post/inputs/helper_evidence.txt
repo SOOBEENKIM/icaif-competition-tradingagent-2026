@@ -1,0 +1,304 @@
+Bounded aggregate/local audit evidence only. NOoriginalmarketprices/truth/weights/auth. Accountengine15new+1priorchargedFAILEDrecoveredwithout rerun. Prior009sourceTypeError pureauditlistu; fixed010np.array. FinCastFAMILYSTOPno2025; doNOT promotealphaafter2/4costwinsorSharpeFAIL. Stringnumpyboolserialization artifact preserved; interpretexactTrue/False andnativepassedFALSE, canonicalaudit pending.
+FILE experiments/research_v5_20261004/cycles/010_fincast_cost_completion/selection.json SHA256 e9d16baa58dd86ca768687befd5a68c6775fef8c216dc0cf1137380ec26dd839
+{
+  "checks": {
+    "mean_matched_exposure_excess_positive": true,
+    "improved_windows_3of4": false,
+    "mean_sharpe_not_worse": "False",
+    "worst_mdd_excess_le0025": "True",
+    "turnover_not_worse_than_C0": "True",
+    "fee_not_worse_than_C0": "True"
+  },
+  "passed": false,
+  "mean_matched_exposure_net_excess": 0.0010649227289696583,
+  "improved_windows": 2,
+  "paired_day_block3_bootstrap_95ci": [
+    -0.004348448789743693,
+    0.006457861182089893
+  ],
+  "mean_of_four_reset_accounts_not_continuous_return": true,
+  "candidate_promoted": false,
+  "post_review_required": true,
+  "next": "frozenconfirmation/policy onlyifpasses; otherwise STOP_FINCASTfamily; singleofficialarchitecturecorrection alreadyused; switchmethodology onlybynewreviewedpreregistration",
+  "no2025_use": true,
+  "hourly_proxy_not_official_execution": true
+}
+
+FILE experiments/research_v5_20261004/cycles/010_fincast_cost_completion/aggregate.csv SHA256 9acc68e08ef0579eadeedbe99f3dab4f9ef08738a6b2c27aeede9c17c54c9ffd
+model_id,mean_net_return,mean_sharpe,worst_mdd,mean_turnover,mean_fee
+B0,0.0,0.0,0.0,0.0,0.0
+B1,-0.004039932443561545,0.2801542506592029,0.05608695590509627,0.009584253281732276,999.0009990009992
+B_MATCH,-0.00447886821912219,-0.2584867548963746,0.032691460745285394,0.007689924279623649,801.7939551912151
+B_VOL,-0.004436576143522525,0.12497560617147113,0.05219120995699478,0.023648771618711706,2461.3714807529936
+C0FALSE,0.0026339374146625016,1.0295318574614574,0.04766252905901225,0.03963179534900551,4148.041738845033
+FINCAST,-0.0034139454901525312,-0.4097546044512017,0.032017433537094964,0.014386594570956061,1500.2579644666134
+
+FILE experiments/research_v5_20261004/cycles/010_fincast_cost_completion/model_comparison.csv SHA256 a554c3b2532ebec0907b45396e339804ad6dd311fed73e9bbf4173cd02bfb3e5
+model_id,block,net_return,sharpe,mdd,turnover,fee,final_nav,decision_rounds,evaluation_rounds,rebalance_rounds,daily_close_points,average_stock_exposure_after_decision,rank_ic
+B0,2024_01,0.0,0.0,0.0,0.0,0.0,1000000.0,15,105,0,15,0.0,
+B1,2024_01,0.010469185392293356,1.9046820891417326,0.023802420704174376,0.009514295228580945,999.0009990009992,1010469.1853922934,15,105,1,15,1.0,
+B0,2024_04,0.0,0.0,0.0,0.0,0.0,1000000.0,15,105,0,15,0.0,
+B1,2024_04,-0.05586361143972063,-6.468365908023273,0.05608695590509627,0.009514295228580945,999.0009990009992,944136.3885602794,15,105,1,15,1.0,
+B0,2024_07,0.0,0.0,0.0,0.0,0.0,1000000.0,15,102,0,15,0.0,
+B1,2024_07,0.020336285205214244,3.9038540967522666,0.02254785936296222,0.009794127441186266,999.0009990009992,1020336.2852052142,15,102,1,15,1.0,
+B0,2024_10,0.0,0.0,0.0,0.0,0.0,1000000.0,15,105,0,15,0.0,
+B1,2024_10,0.00889841106796685,1.7804467247660856,0.012983823878515377,0.009514295228580945,999.0009990009992,1008898.4110679668,15,105,1,15,1.0,
+FINCAST,2024_01,0.01521438629064531,4.1701366535048825,0.012211781114119802,0.017898207042274062,1889.9342901156685,1015214.3862906452,15,105,7,15,0.43445518146017026,0.019948090470893586
+C0FALSE,2024_01,0.03443638251886649,5.692548842327129,0.025065796747928304,0.04039053468867867,4287.291355647197,1034436.3825188666,15,105,15,15,0.8035227254036263,0.1086392287727104
+B_VOL,2024_01,0.00951211725727319,1.9729487555184513,0.020451827280604462,0.024020968748542912,2523.7472731654825,1009512.1172572732,15,105,15,15,0.9999999999858669,
+B_MATCH,2024_01,0.01012690257319826,3.7592650442574613,0.011251177012821634,0.008293646961057612,871.4832541656024,1010126.9025731983,15,105,13,15,0.434393393366,
+FINCAST,2024_04,-0.027814745327629842,-5.50733214894667,0.032017433537094964,0.018407561905119333,1917.5057547236443,972185.2546723702,15,105,7,15,0.5752238324784932,0.00470152020763813
+C0FALSE,2024_04,-0.0390037022253098,-5.000663287714712,0.04766252905901225,0.03809283364377273,3969.9439245232643,960996.2977746902,15,105,15,15,0.8030671273772025,0.02938079347423063
+B_VOL,2024_04,-0.05171411892654676,-6.681673250498263,0.05219120995699478,0.023725840433493003,2450.3359656720504,948285.8810734532,15,105,15,15,0.9999999999848002,
+B_MATCH,2024_04,-0.029473907009626488,-5.771092923628346,0.032691460745285394,0.00869807350316715,909.4394601084612,970526.0929903735,15,105,13,15,0.575321674058,
+FINCAST,2024_07,-0.004018171254804304,-1.8012272981184219,0.012081893954559164,0.010950421945804936,1113.827661570464,995981.8287451956,15,102,4,15,0.2297431454812237,-0.02620689655172414
+C0FALSE,2024_07,0.01009112732430184,2.1425052208473327,0.023021252784275026,0.04238330660270249,4376.10399599033,1010091.1273243019,15,102,15,15,0.8035916422188324,0.018168335187245085
+B_VOL,2024_07,0.020411678752420226,4.316168799123495,0.018592394429335024,0.022824851317698548,2350.988386503131,1020411.6787524202,15,102,15,15,0.9999999999849335,
+B_MATCH,2024_07,-0.002183373179244774,-1.1835302186362187,0.0105169348705485,0.006873218620478131,701.1790337073334,997816.6268207552,15,102,10,15,0.22972625692400003,
+FINCAST,2024_10,0.0029627483311787106,1.4994043757554025,0.007188721309148938,0.010290187390625915,1079.7641514566774,1002962.7483311787,15,105,4,15,0.363063599222941,0.13305153874675565
+C0FALSE,2024_10,0.005011942040791473,1.2837366543860789,0.009938203888970487,0.03766050646086816,3958.827679219343,1005011.9420407914,15,105,15,15,0.8027654685511646,-0.02970708194289951
+B_VOL,2024_10,0.004044018342763245,0.8924581205422017,0.012451126408326352,0.024023425975112356,2520.41429767131,1004044.0183427633,15,105,15,15,0.9999999999852669,
+B_MATCH,2024_10,0.0036149047391842437,2.1614110784216045,0.003638967168630547,0.006894758033791704,725.0740727834634,1003614.9047391842,15,105,15,15,0.36298719562800014,
+
+FILE experiments/research_v5_20261004/cycles/010_fincast_cost_completion/prior_result_reuse.json SHA256 59125c6baca74b3e98a2052974f29236dbcf55b9317787957373e2f4280d995b
+{
+  "manifest_sha256": "16153099e23d74753e337cf1e4a8ec410ed7ab3de42f0ebb7b492f6473c2bd5d",
+  "forecast_reused": "all120windowforecast queries from318previouslychargedcalls; no model load/inference",
+  "orphan_account_reused": "FINCAST2024_01 prior peraccountseal+Independentverify+fixedpureallocatorassert, no simulationcall",
+  "failed_prior_reservation_not_refunded": true,
+  "new_accounts": 15,
+  "B0_B1_reuse": [
+    {
+      "model_id": "B0",
+      "block": "2024_01",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B0_2024_01/attempt1",
+      "new_account": false
+    },
+    {
+      "model_id": "B1",
+      "block": "2024_01",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B1_2024_01/attempt1",
+      "new_account": false
+    },
+    {
+      "model_id": "B0",
+      "block": "2024_04",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B0_2024_04/attempt1",
+      "new_account": false
+    },
+    {
+      "model_id": "B1",
+      "block": "2024_04",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B1_2024_04/attempt1",
+      "new_account": false
+    },
+    {
+      "model_id": "B0",
+      "block": "2024_07",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B0_2024_07/attempt1",
+      "new_account": false
+    },
+    {
+      "model_id": "B1",
+      "block": "2024_07",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B1_2024_07/attempt1",
+      "new_account": false
+    },
+    {
+      "model_id": "B0",
+      "block": "2024_10",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B0_2024_10/attempt1",
+      "new_account": false
+    },
+    {
+      "model_id": "B1",
+      "block": "2024_10",
+      "source": "experiments/continuous_research_v4_20261003/cycles/29_corrected_six_candidate/runs/B1_2024_10/attempt1",
+      "new_account": false
+    }
+  ]
+}
+
+FILE experiments/research_v5_20261004/cycles/009_fincast_full2024_cost_comparison/annual_screen.json SHA256 d7f30bce21ca3ebde44294969e7558f5b32b574903539b753be072d29e7a055f
+{
+  "status": "PASS",
+  "all_valid_origins": 252,
+  "date_exclusions": [],
+  "mean_nextopen_rank_ic": 0.023502720006424147,
+  "mean_nextopen_selected_minus_ew": 0.0002996021085326568,
+  "positive_selection_quarters": 3,
+  "final_close_separate": [
+    {
+      "date": "2024-12-31",
+      "origin": "2024-12-31T09:30:00-05:00",
+      "quarter": 4,
+      "endpoint_kind": "final_close",
+      "rank_ic": 0.23381535038932147,
+      "selected_minus_ew": 0.003979418408505841,
+      "bias": -0.0010771207002126192,
+      "mae": 0.007663709271455336,
+      "cache_key": "af58ca6baf6c6d277aaa3b4be151be4e6b1a435bfcef9d90eeef77fd738995ea"
+    }
+  ],
+  "not_blind": true,
+  "source_pretraining_overlap": "unknown"
+}
+FILE experiments/research_v5_20261004/local_verification/fincast_full2024_audit.json SHA256 6c2d8b4a0ad8e201c547202e21257d8f0c170780ab9b29cc00692d61a1e195e8
+{
+  "status": "PASS_LOCAL_DETERMINISTIC_AUDIT_NOT_INDEPENDENT_REVIEW",
+  "rows": 252,
+  "nextopen": 251,
+  "finalclose": 1,
+  "all_input_hashes_and_past_completion_match": true,
+  "all_generated_output_hashes_shapes_units_ratio_match": true,
+  "maximum_metric_error": 9.952975943416931e-17,
+  "sealed_files": 652,
+  "fresh_completed_including_controls_probes": 318,
+  "annual_fresh": 252,
+  "full_cycle_status": "FAILEDpostvalidationtypeerror; notwholecyclePASS",
+  "actual_global_counts": {
+    "account": 4,
+    "fit": 1,
+    "forecast_origin": 1527,
+    "trading_llm": 0,
+    "science_seconds": 412.8017029980547
+  },
+  "elapsed_analysis_seconds": 0.7220382919767871,
+  "no_model_or_account_rerun": true
+}
+
+FILE experiments/research_v5_20261004/fincast_cost_completion.py SHA256 363293d143d90c0bd4756e1bed6d5b2cedfdd6d9b48732ed486f82c54809770c
+"""Complete remaining fifteen cost accounts using exact prior forecasts and one sealed account; no model loads/reruns."""
+import hashlib,importlib.metadata,json,sys,shutil
+from pathlib import Path
+import numpy as np
+import pandas as pd
+ROOT=Path(__file__).resolve().parent;PROJECT=ROOT.parents[1];CYCLE='010_fincast_cost_completion';REG=ROOT/'immutable_preregistrations'/f'{CYCLE}.json';reg=json.loads(REG.read_text())
+for n,h in reg['dependencies'].items():assert hashlib.sha256((PROJECT/n).read_bytes()).hexdigest()==h,n
+for n,v in reg['package_versions'].items():assert importlib.metadata.version(n)==v,n
+sys.path.insert(0,str(ROOT));sys.path.insert(0,str(PROJECT/'experiments/continuous_research_v4_20261003'))
+import corrected_comparison as cc
+from fincast_predictor_v2 import sha,save
+from v5_guard_v4 import Budget
+def payload(r,d):
+ if d['weights'] is None:return None
+ return {'weights':{s:float(w) for s,w in zip(r.symbols,d['weights'])}}
+def schema(r,d):
+ p=payload(r,d)
+ if p is None:return
+ w=np.array(list(p['weights'].values()));assert len(w)==30 and np.isfinite(w).all() and (w>=0).all() and (w<=.3).all() and w.sum()<=1+1e-12
+ sys.path.insert(0,str(PROJECT/'vendor/starter-kit'))
+ from kit.contracts import validate_payload
+ sched=json.loads((PROJECT/'vendor/starter-kit/schedule.json').read_text())['rounds'][0]
+ ephemeral={'submission_type':'decision','team_id':'DEMO_LOCAL_MOCK','team_token':'DEMO_LOCAL_MOCK',
+  'phase':sched['phase'],'round_id':sched['id'],**p}
+ validate_payload(ephemeral,'decision.json',allow_placeholders=True,
+  submitted_at=(pd.Timestamp(sched['deadline'])-pd.Timedelta(minutes=1)).isoformat())
+
+def main():
+ assert sha(Path(__file__))==reg['driver_sha256'];out=ROOT/'cycles'/CYCLE
+ if out.exists():raise RuntimeError('existing recovery, no automatic replay')
+ out.mkdir();g=Budget(CYCLE,reg['limits'])
+ with g.compute():
+  prior=PROJECT/reg['prior_cycle'];manifest=json.loads((PROJECT/reg['prior_manifest']).read_text());assert sha(PROJECT/reg['prior_manifest'])==reg['prior_manifest_sha256'];assert all(sha(prior/n)==h for n,h in manifest['files'].items());assert json.loads((prior/'annual_screen.json').read_text())['status']=='PASS'
+  cfg=json.loads((PROJECT/'experiments/continuous_research_v2_20261003/base_config.json').read_text());cfg['cutoff_before_open_minutes']=21;assert sha(PROJECT/cfg['data_relative'])==reg['data_sha256'];r=cc.DailyReplay(cfg);ind=cc.Independent(cfg);blocks={b:r.daily_block(info) for b,info in cfg['development_blocks'].items()};forecasts={'FINCAST':{},'C0FALSE':{}};recorded=[];reused=[]
+  metas=[json.loads(p.read_text()) for p in (prior/'cache').glob('*.json')]
+  for b,info in blocks.items():
+   for i,j in zip(info['indices'],info['next_endpoints']):
+    expected=r.mapping(i,j,140);_,_,h,reason=r.window(i,140);assert reason=='VALID';inputs=np.stack([r.values[h,t][:,[0,3]].T.copy() for t in range(30)]);inputsha=hashlib.sha256(inputs.tobytes()+r.labels[h].asi8.tobytes()).hexdigest()
+    for name in forecasts:
+     found=[m for m in metas if m['identity']['mapping']==expected and ((m['identity'].get('predictor_source_sha256')==reg['predictor_sha256']) if name=='FINCAST' else m['identity'].get('cross_learning') is False)]
+     assert len(found)==1,(name,i);m=found[0];assert m['identity']['input_sha256']==inputsha
+     if name=='FINCAST':assert m['identity']['weight_sha256']==reg['weight_sha256'];forecasts[name][i]={'prediction_return':m['return_center'],'identity':m['identity']}
+     else:forecasts[name][i]=m['payload']
+   for name in ['B0','B1']:
+    p=PROJECT/reg['legacy_reference_root']/'runs'/f'{name}_{b}'/'attempt1';assert sha(p/'completion.json')==reg['legacy_reference_seals'][f'{name}_{b}'];seal=json.loads((p/'completion.json').read_text());assert all(sha(p/n)==h for n,h in seal['files'].items());ds=json.loads((p/'decisions.json').read_text());assert len(ds)==15
+    for d,i,j in zip(ds,info['indices'],info['next_endpoints']):
+     _,_,h,reason=r.window(i,140);assert reason=='VALID';assert d['input_sha256']==hashlib.sha256(r.values[h].tobytes()+r.labels[h].asi8.tobytes()).hexdigest();assert d['forecast_endpoint']==r.mapping(i,j,140)['endpoint_time'] and d['decision_at']==r.window(i,140)[0].isoformat()
+    recorded.append(json.loads((p/'summary.json').read_text()));reused.append({'model_id':name,'block':b,'source':str(p.relative_to(PROJECT)),'new_account':False})
+  save(out/'prior_result_reuse.json',{'manifest_sha256':reg['prior_manifest_sha256'],'forecast_reused':'all120windowforecast queries from318previouslychargedcalls; no model load/inference','orphan_account_reused':'FINCAST2024_01 prior peraccountseal+Independentverify+fixedpureallocatorassert, no simulationcall','failed_prior_reservation_not_refunded':True,'new_accounts':15,'B0_B1_reuse':reused})
+  original_decision=cc.decision;source={}
+  def policy(replay,i,name,shares,cash,mu=None,entered=False):
+   if name not in ['B_VOL','B_MATCH']:
+    d=original_decision(replay,i,name,shares,cash,mu,entered)
+   else:
+    d=original_decision(replay,i,'B0',shares,cash,None,entered);_,_,h,_=replay.window(i,140)
+    if name=='B_VOL':
+     closes=replay.values[h[-36:],:,3];vol=(closes[1:]/closes[:-1]-1).std(axis=0,ddof=1)
+     inv=1/np.maximum(vol,1e-8);weights=np.floor(np.minimum(inv/inv.sum(),.3)*1e12)/1e12;d['control_rule']='inversevol35pastreturns dailyR1fullbudget,12decimalfloor'
+    else:
+     s=source[i];budget=float(sum(s['weights'])) if s['weights'] is not None else float(sum(s['current_weights']))
+     weights=np.full(30,np.floor(budget/30*1e12)/1e12);d['source_ex_ante_budget']=budget;d['control_rule']='candidateplannedTARGETbudget orHOLDpastquoteexposure; ownaccount/fees; neverfutureNAV;12decimalfloor'
+    d.update(action='TARGET_WEIGHTS',weights=weights.tolist(),estimated_cost=.001*float(abs(weights-np.array(d['current_weights'])).sum()))
+   if d['action']=='TARGET':d['action']='TARGET_WEIGHTS'
+   schema(replay,d);return d
+  cc.decision=policy
+  try:
+   for b,info in blocks.items():
+    for name in ['FINCAST','C0FALSE','B_VOL','B_MATCH']:
+     run=out/'runs'/f'{name}_{b}'/'attempt1';recovered=(name=='FINCAST' and b=='2024_01')
+     if recovered:
+      previous=prior/'runs'/f'{name}_{b}'/'attempt1';sealed=json.loads((previous/'completion.json').read_text());assert all(sha(previous/n)==h for n,h in sealed['files'].items());run.mkdir(parents=True)
+      for f in previous.iterdir():shutil.copyfile(f,run/f.name)
+      # Pure deterministic verification of existing fills, not a new simulation/financial engine.
+      cc.verify(r,ind,run,info);summary=json.loads((run/'summary.json').read_text());key=None
+     else:key=g.reserve('account',f'account_{name}_{b}')
+     try:
+      if not recovered:summary=cc.simulate(r,ind,name,b,info,forecasts,run,g)
+      ds=json.loads((run/'decisions.json').read_text())
+      if name=='FINCAST':source={d['index']:d for d in ds}
+      if name in forecasts:
+       for dd in ds:
+        expected=cc.allocation(forecasts[name][dd['index']]['prediction_return'],np.array(dd['current_weights'],dtype=float))
+        assert dd['weights']==expected['weights'] and dd['estimated_benefit']==expected['estimated_benefit']
+      if name=='B_MATCH':
+       for dd in ds:assert abs(sum(dd['weights'])-dd['source_ex_ante_budget'])<=3.1e-11
+      with (run/'numeric_targets.json').open('x') as f:json.dump([{'decision_at':x['decision_at'],'action':x['action'],**(payload(r,x) or {})} for x in ds],f,indent=2)
+      save(run/'completion.json',{'status':'COMPLETED_VALIDATED','files':{p.name:sha(p) for p in run.iterdir() if p.is_file() and p.name!='completion.json'}})
+      if key is not None:g.finish(key)
+     except BaseException:
+      if key is not None:g.finish(key,'FAILED')
+      raise
+     recorded.append(summary)
+  finally:cc.decision=original_decision
+  result=pd.DataFrame(recorded);result.to_csv(out/'model_comparison.csv',index=False)
+  rank=result[['model_id','block']].copy()
+  for metric,ascending in [('net_return',False),('sharpe',False),('mdd',True),('turnover',True)]:
+   rank[metric+'_rank']=result.groupby('block')[metric].rank(method='average',ascending=ascending)
+  rank['research_mean_four_metric_rank']=rank[[x+'_rank' for x in ['net_return','sharpe','mdd','turnover']]].mean(axis=1)
+  rank.to_csv(out/'research_cohort_ranks_not_official.csv',index=False)
+  result.assign(actual_fill_market_pnl_excluding_direct_fee_debits=result.final_nav-1e6+result.fee,
+    direct_fee_debits=result.fee,net_pnl=result.final_nav-1e6,
+    not_zero_fee_policy_counterfactual=True).to_csv(out/'cost_exposure_decomposition.csv',index=False)
+  aggregated=result.groupby('model_id').agg(mean_net_return=('net_return','mean'),mean_sharpe=('sharpe','mean'),worst_mdd=('mdd','max'),mean_turnover=('turnover','mean'),mean_fee=('fee','mean'))
+  aggregated.to_csv(out/'aggregate.csv');a=aggregated.loc['FINCAST'];m=aggregated.loc['B_MATCH'];c=aggregated.loc['C0FALSE']
+  cand=result[result.model_id=='FINCAST'].set_index('block');control=result[result.model_id=='B_MATCH'].set_index('block');excess=cand.net_return-control.net_return
+  checks={'mean_matched_exposure_excess_positive':float(excess.mean())>0,'improved_windows_3of4':int((excess>0).sum())>=3,
+   'mean_sharpe_not_worse':a.mean_sharpe>=m.mean_sharpe-1e-10,'worst_mdd_excess_le0025':a.worst_mdd<=m.worst_mdd+.0025+1e-10,
+   'turnover_not_worse_than_C0':a.mean_turnover<=c.mean_turnover+1e-10,'fee_not_worse_than_C0':a.mean_fee<=c.mean_fee+1e-8}
+  daily_pairs=[]
+  for b in blocks:
+   pairs=[]
+   for name in ['FINCAST','B_MATCH']:
+    ds=json.loads((out/'runs'/f'{name}_{b}'/'attempt1/decisions.json').read_text())
+    starts=np.array([d['nav_before'] for d in ds]);final=float(result[(result.model_id==name)&(result.block==b)].final_nav.iloc[0])
+    pairs.append(np.r_[starts[1:],final]/starts-1)
+   daily_pairs.append(np.stack(pairs,axis=1))
+  rng=np.random.default_rng(20261004);boot=[]
+  for _ in range(2000):
+   values=[]
+   for pairs in daily_pairs:
+    ix=np.concatenate([(s+np.arange(3))%15 for s in rng.integers(0,15,5)])
+    ret=np.prod(1+pairs[ix],axis=0)-1;values.append(ret[0]-ret[1])
+   boot.append(float(np.mean(values)))
+  save(out/'selection.json',{'checks':checks,'passed':all(checks.values()),'mean_matched_exposure_net_excess':float(excess.mean()),
+   'improved_windows':int((excess>0).sum()),'paired_day_block3_bootstrap_95ci':np.quantile(boot,[.025,.975]).tolist(),
+   'mean_of_four_reset_accounts_not_continuous_return':True,
+   'candidate_promoted':False,'post_review_required':True,'next':'frozenconfirmation/policy onlyifpasses; otherwise STOP_FINCASTfamily; singleofficialarchitecturecorrection alreadyused; switchmethodology onlybynewreviewedpreregistration',
+   'no2025_use':True,'hourly_proxy_not_official_execution':True})
+  # Seal only after all per-account numeric targets and aggregate/selection have been written.
+  save(out/'completion.json',{'status':'COMPLETED_VALIDATED_COST_COMPARISON','new_accounts':15,'recovered_previously_charged_accounts':1,'new_forecasts':0,'new_fits':0,
+   'files':{str(p.relative_to(out)):sha(p) for p in out.rglob('*') if p.is_file()}})
+
+if __name__=='__main__':main()
+

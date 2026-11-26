@@ -1,0 +1,1 @@
+{"primary_qualified": [], "metric_qualified": [], "strict_best_of_both_qualified": [], "failed_variants": {}, "preserved_sources_unchanged": true, "active_pointer_unchanged": true, "official_uploads": 0, "new_llm_calls": 0, "retrospective_reused_development": true}

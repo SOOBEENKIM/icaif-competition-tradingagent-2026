@@ -1,0 +1,51 @@
+자료와 실험 독립 검토
+
+현재 후보를 보존하고 실제 fixed-action 비용 진단 18개를 완료했다. 새로운 미관측 기간에서 전체 정책을 검증한 실험은 수행하지 않았다.
+
+자료 인벤토리
+• hourly_market_data_2021_2026.parquet는 파일명과 달리 실제 2021-01-04~2025-12-31의 263,001행이다. 2026년 자료는 0행이다.
+• 일별 학습 배열은 1,255거래일, aligned 배열은 7,726이벤트이며 그중 7,673개가 valid다.
+• 2026 일봉 context는 2025-12-22~2026-10-08의 30종목, 6,000행이다. 다른 기간의 exact 30분 입력 및 체결 가격을 이 일봉에서 만들 수는 없다.
+• aligned/partial cache는 각각 117개다. 완전 입력은 101개이고 나머지 16개는 fallback 또는 일부 종목 결측이다.
+• 역사 분봉 input 187,146행 모두 available_at_verified=False, availability_evidence_grade=unknown이다.
+• mock 체결 panel 3,150행 중 3,149개 성공, 1개 결측이다. 공식 feed 일치 확인은 체결 3,150개와 종가 450개 모두 False다.
+• 공개·무료 사용 및 라이선스, 당시 deadline 전에 이용 가능했다는 증빙은 확인하지 못했다. 기존 Twelve Data cache를 규정 적격 자료라고 가정하지 않았다.
+
+학습 시점과 일반화 제약
+기존 최종 Graph/LightGBM/DeepAries는 2025년까지 학습 또는 재학습했다. 2021~25 archive의 다른 기간을 평가하더라도 현재 가중치의 미관측 시험은 아니다. 2025 회고 audit에 사용한 과거 모델과 최종 배치 모델을 구분해야 한다.
+다른 2026 구간은 일봉만 확인되었다. 전체 정책을 공정하게 재현하려면 exact 30분 입력, 체결 가격, 종가와 당시 이용 가능성 증빙이 추가로 필요하다. 원본 replay source는 cache miss 때 원본 private 폴더에 쓰므로, 별도 staging과 쓰기 격리가 필요하다.
+
+실제로 실행한 비용 진단
+기록된 최종 actions와 목표 비중을 고정하고 후보/baseline/동등비중31을 동일 가격, 초기 100만 달러, 공통 취소, HOLD, 기간 endpoint, daily close MDD의 엔진으로 재실행했다. 거래대금의 0.1%, 0.2%, 0.5%를 매수와 매도 각각에 적용했다. 원래 0.1%에서 모든 기간별 NAV가 원본과 정확히 같았고, 지표 최대 오차는 약 1.18e-13이었다.
+정책은 변한 비용이나 계좌에 다시 반응하지 않았다. 따라서 이 결과는 비용 민감도 진단이며 새 학습, Graph/guard 제거, LLM 개선, 미관측 일반화의 성과가 아니다. 외부 팀 결과가 없어 공식 평균 순위 점수도 계산하지 않았다.
+
+시나리오 | 정책 | 비용 | 수익률 | Sharpe | MDD | 평균 기간 TO | 비용 USD
+15_sessions_one_round_cancelled | runtime_partial_add50_conviction_reserve2 | 0.1% | 6.020041% | 10.297634 | 1.207137% | 0.922088% | 965.518620
+15_sessions_one_round_cancelled | runtime_partial_add50_conviction_reserve2 | 0.2% | 5.918376% | 10.118148 | 1.207137% | 0.922066% | 1930.371047
+15_sessions_one_round_cancelled | runtime_partial_add50_conviction_reserve2 | 0.5% | 5.613801% | 9.551434 | 1.207137% | 0.921999% | 4820.937532
+15_sessions_one_round_cancelled | runtime_baseline | 0.1% | 4.995951% | 6.651484 | 1.304188% | 0.928095% | 972.221908
+15_sessions_one_round_cancelled | runtime_baseline | 0.2% | 4.894652% | 6.547792 | 1.304188% | 0.927911% | 1943.400867
+15_sessions_one_round_cancelled | runtime_baseline | 0.5% | 4.591404% | 6.220866 | 1.315691% | 0.927359% | 4850.694065
+15_sessions_one_round_cancelled | equal31_buy_hold | 0.1% | -0.749282% | -1.489784 | 2.454732% | 0.929621% | 966.806316
+15_sessions_one_round_cancelled | equal31_buy_hold | 0.2% | -0.845146% | -1.668946 | 2.454732% | 0.928724% | 1931.745010
+15_sessions_one_round_cancelled | equal31_buy_hold | 0.5% | -1.131628% | -2.158244 | 2.454732% | 0.926040% | 4815.409310
+complete_11_sessions | runtime_partial_add50_conviction_reserve2 | 0.1% | 3.551136% | 8.244299 | 1.261625% | 1.188884% | 912.154454
+complete_11_sessions | runtime_partial_add50_conviction_reserve2 | 0.2% | 3.456429% | 8.090330 | 1.261625% | 1.188188% | 1822.835871
+complete_11_sessions | runtime_partial_add50_conviction_reserve2 | 0.5% | 3.173225% | 7.568343 | 1.261625% | 1.186109% | 4546.080613
+complete_11_sessions | runtime_baseline | 0.1% | 3.551136% | 8.244299 | 1.261625% | 1.188884% | 912.154454
+complete_11_sessions | runtime_baseline | 0.2% | 3.456429% | 8.090330 | 1.261625% | 1.188188% | 1822.835871
+complete_11_sessions | runtime_baseline | 0.5% | 3.173225% | 7.568343 | 1.261625% | 1.186109% | 4546.080613
+complete_11_sessions | equal31_buy_hold | 0.1% | -1.113949% | -3.338661 | 2.339389% | 1.255593% | 966.806316
+complete_11_sessions | equal31_buy_hold | 0.2% | -1.209461% | -3.606334 | 2.339389% | 1.254380% | 1931.745010
+complete_11_sessions | equal31_buy_hold | 0.5% | -1.494891% | -4.298380 | 2.399330% | 1.250756% | 4815.409310
+
+다음 실험의 실행 조건
+1. 공개·무료 사용과 당시 이용 가능성 증빙을 확보한다.
+2. 시험 시작 이전 학습/선택/보정으로 모델을 별도 staging에서 생성한다. 전체 구성요소 실제 target endpoint의 최대값만큼 purge한다. PartialGraph 1/5일은 5session, DeepAries 1/5/20일 재학습은 최소 20session을 확인한다. 연구 agent의 반론을 반영해 5session 일괄 기준을 수정했다.
+3. 다른 기간의 exact 30분 input/execution/close coverage를 확인하고 pure cache adapter로 원본 쓰기를 격리한다.
+4. 같은 기간, 종목, 가격, 비용, 초기 계좌와 고정된 metric 벡터/Pareto 기준을 사용한다. 개발 기간과 최종 시험 기간을 분리하고 실험 예산을 사전 고정한다.
+
+실행 명령: /Users/soobeenkim/Projects/ICAIF2026/.venv-generative-v4/bin/python '/Users/soobeenkim/Documents/Codex/2026-10-11/clau/outputs/trading-lab/data_experiment_review.py'
+각 실행 결과: experiments/fixed_action_cost_sensitivity_v1/**/run.json, metrics.json, metrics_input.json, ledger.json
+소스·모델·ACTIVE_CANDIDATE pointer 실행 전후 해시 일치: True. 네트워크, LLM, 신규 학습, 주문·업로드: 0.
+원본 runtime model.pt와 agent JSON을 포함한 전체 보존 manifest로 재검증했다.

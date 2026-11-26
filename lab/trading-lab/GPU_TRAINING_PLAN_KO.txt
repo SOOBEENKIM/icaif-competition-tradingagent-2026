@@ -1,0 +1,40 @@
+GPU/CPU 학습 실행 계획 — 공식 archive만 쓰는 chronological OOS diagnostic
+작성 목적: 후보 runtime_partial_add50_conviction_reserve2를 보존하고, 기존 guard/비용 진단과 별도로 작은 새 challenger의 학습을 준비한다. 이 문서 작성 시 실제 fit/주문/제출/유료API 호출은 0회다. 사용자가 GPU 학습을 허용했으며 paid API 예산은 0원이다. root가 Apple MPS 실제 연산을 확인했다. CUDA는 없다. GPU 사용 자체를 성과로 삼지 않는다.
+
+자료와 비교 이름
+주최자 dataset1833 → local raw parquet → SHA256 d2d60204836769b7d9472965dbcbde5c5d068ddd4a52b2f3111fded8e17b6f2a 계보를 자료/규정 담당자가 교차 확인했다. 원본은 /Users/soobeenkim/Projects/ICAIF2026/data/raw/hourly_market_data_2021_2026.parquet 이다. data-source-rules.json의 제한을 그대로 유지한다. 혼합 TwelveData aligned_data.npz와 해당 cache/checkpoint의 feature 재사용은 제외한다. 학습용 feature·target은 공식 raw만으로 새로 만든다.
+2021–23 train / 2024 validation / 2025 chronological OOS diagnostic. 2025는 이미 점검한 자료이므로 미관측 일반화라는 이름을 붙이지 않는다. 현재 배포본 archive의 과거 시점 version 가용성, timezone/bar start-end, corporate action 조정, official minute-open 동일성은 완전히 입증되지 않았다. local 연구는 이 가정을 기록하고 진행할 수 있으나 공식 제출/원본 재배포 적격성은 별도다.
+
+소스에서 확인한 위험
+work/deeparies_joint_v2/train.py는 data.npz['train'] 전체 2021–25를 사용한다. joint.py 역시 events 전체를 사용하고 Encoder까지 lr1e-5로 업데이트하며 1/5/20일 auxiliary labels를 쓴다. prior-anchor import는 별도 원본 prior.json을 가져온다. 예측기만 cutoff 재학습해서 배포 HybridJoint 전체의 2025 누수를 없앨 수 없다.
+train_partial_graph.py, train_h5.py, train_tail_risk.py 등의 끝에는 자동 full2025 refit와 원본 artifact 덮어쓰기가 있다. 원본 스크립트는 직접 실행하지 않는다. 원본 work data.npz X=1255×31×20×6, Y=1255×30×3이며 defaulttrain1109, pre2024=607, select2024=232다. 이것도 자료 계보와 explicit masks를 새로 검증해야 한다. TwelveData혼합 aligned X=7726×31×20×6는 제외한다.
+현재 선택 config는 tail-risk1.0 / PartialGraph additive0.5,horizon1 / startup+persistent anchors / turnover reserve0.02이다. baseline의 5% tree와 base/PPO/statistical prior·cov도 활성 구성요소다. aligned_encoder는 선택형 별도 실험으로 현재 base checkpoint의 대체 재학습을 뜻하지 않는다.
+
+whole-policy를 재구축한다면
+Fresh Encoder(1/5/20), Joint PPO의 offset/reliability/vol/value와 rewards, statistical prior/cov buffers, h1day tree 및 validation beta/confidence, PartialGraph joint1/5 labels와 feature/target normalization, h1 quantile tail, causal recent LedoitWolf, validation selection/config을 모두 cutoff에 맞춘다. max20 sessions는 최소 설명값이며 실제 PPO reward endpoint가 더 길면 실제 종료까지 검사한다. Graph만 비교할 때5sessions는 맞지만 whole-policy에 blanket5sessions는 틀리다.
+label_end가 다음 구간 시작보다 이른 event만 fit한다. origin만 검사하거나 calendar20일을 빼는 방식은 쓰지 않는다. 모든 fitted scaler/prior/cov target은 training mask, beta·earlystop은2024, 2025는 기록만 한다. 기존2026결과로 선택한 guard를 보존하면 그 결과도 선택된 정책의 진단이다.
+
+실행 순서와 유한 예산
+G0: source hash를 전후 비교하고 현재 chat의 work에 staging 사본, outputs에 run별 artifact를 둔다. 기존 후보와 원본 배열·설정·모델은 쓰지 않는다. 외부 네트워크/시장API/모델API 자동다운로드는 없다.
+G1: 공식 raw-only features, decision/source_end/target_end, 동일30symbols와 mask manifest를 만든다. 보수적 한 bar lag 가정을 명시한다. 신규 execution quote가 없으면 그 자산 주문을 막고 과거가격은 valuation의 stale mark에만 쓴다. 미래 보간가격으로 체결하지 않는다. 현금·long-only·no leverage·cap30%·매수매도각0.001 fee와 같은 초기계좌를 고정한다. daily proxy는 sqrt252/표본std로 보고하고 official hourly sqrt1764 점수와 직접 순위를 비교하지 않는다.
+H1 CPU: Ridge alpha100/1000 두 개, shallow LGBM leaves7/lambda100 또는15/lambda1000, trees160/lr.03/minleaf200/n_jobs4. horizon1부터 시작한다. stochastic 모델 공통 seeds20261010,20261011,20261012. Ridge는 결정적이므로 seed복제3개를 독립 실험으로 세지 않는다. 최대 Ridge2선택+1refit, LGBM6선택+3refit; 총12fits 제안이다. h5 추가는 별도 manifest/검토 없이는 늘리지 않는다.2024만으로 recipe를 고정 후2021–24 refit해2025를 진단한다. CPU60분 cap 제안이며 timeout은 실패/부분 완료로 남긴다.
+H2 MPS 선택형: DPPP-inspired shared MLP32→16, Tanh, no stock-ID, cash 포함, gamma5 고정 mean-netreturn−gamma/2 variance(netreturn), drift-adjusted turnover fee.001. AdamWlr.001/weight_decay.001, clip1,40epochs상한,2024checks10/20/40. 세 seed 모두 보고하고 동일 비중 앙상블만 사전등록한다. 2025 점수로 seed를 고르지 않는다. cost surrogate와 정확 fee engine 차이를 측정한다. MPS60분 cap 제안이다. nonlinear prediction+H1동일 allocator인 H2A는 objective기여를 가르는 선택 ablation이며 최대3runs,60분 별도다.
+H3 whole HybridJoint 재구축은 후순위이다. 기본 Encoder dmodel64/nheads4/oneblock20day, forecaster40epochs와 PPO64epochs3seeds는 검토용 제안일 뿐 기존224epoch 모델과 동등하다는 뜻이 아니다. active구성요소 전체/priors/rollout endpoints를 재구축해야 하므로 H1/H2 결과와 별도 실행 검토 후 진행한다. 무한 탐색이나 자동2025fullrefit은 없다.
+
+MPS는 현재 그대로 호환되지 않는다
+Joint.feature의 zeros, Joint/HybridJoint의 k·HD constant는 CPU에서 생성되고 source에서는 대부분 모델·tensor device이동이 없다. staging에서 모든 inputs/targets/actions/sectorcodes를 같은 device float32로 옮기고 exports를 detach().cpu().numpy()로 바꾼다. CPU SciPy 회계·optimizer와 device boundary를 분리한다. 실제 해당 모델 forward/backward와 bounded CPU/MPS 결과·gradient smoke가 선행되어야 한다. generic MPS matmul 확인은 모델 학습 통과가 아니다. LightGBM cpu/gpu/cuda backend는 PyTorch MPS와 다르므로 CPU4threads를 기본으로 한다. 속도 향상·예상 시간은 확인 전 null이다.
+공식 근거: https://docs.pytorch.org/docs/stable/notes/mps.html ; https://lightgbm.readthedocs.io/en/stable/Parameters.html#device_type
+
+최신 논문과 새 challenger 선정
+2026-06-03 Deep Parametric Portfolio Policies를 선정했다. 월간1971–2020 NYSE/157기업특성,20년train/5년valid/1년test이며 stockcap3%,cash 제외다. Table3 gamma5에서 비용 패널 Sharpe PPP1.4453/DPPP1.5370; long-only 별도 패널0.9996/1.1580이다. 두 제약의 동시 대회 성능을 증명하는 수치가 아니다. 작은 shared network의 직접효용+drift-aware 비용 아이디어만 공식 OHLCV/30stocks/cash/cap30%에 적용한다. 원논문 그대로 재현이나 대회 개선 보장은 아니다. 확인된 공개 재현코드 URL은 없다.
+원문: https://pubsonline.informs.org/doi/full/10.1287/mnsc.2025.00721
+2026-07-01 Cross-Asset Futures Timing은2000–24/16CME/Barchart/daily/long-short이며 pooledOOS2011–24다. TableIII10bp netSharpe transformer.50/LSTM−.38/EW.52이고 기본2bp net은.54/.33/.52다. cost/seed/단순기준 비교는 유용하나 현30stocks long-only에 대형 transformer를 우선할 근거로 삼지 않는다. 주력은 gross-trained이고 cost-aware 학습이 늘 개선하지 않았다. paidBarchart 수집은 하지 않는다.
+원문: https://arxiv.org/html/2607.00475v1
+
+동료 검토 반영
+validator는 직접 allocation과 predictor+optimizer가 같지 않다는 반론을 제시했다. 그래서 동일 데이터·회계 비교라 부르고 MLP forecast+동일 allocator ablation을 명시했다. daily proxy와 현재7round/6.020% 비교 불가, missingquote quarantine, scaler/prior/cov cutoff,2025seed선택 금지, Ridge독립seed 중복 배제를 반영했다. pipeline reviewer의 전체 fitted component와 prior refit 반론도 수용했다. 실제 교환은 events.jsonl에 기록했다.
+
+판정과 UI 표시
+각 run에 source/datahash·device·seed·mask counts/maxendpoint·recipe·소요시간·paidAPI0·validation curve·netreturn/MDD/turnover/clockSharpe/평균exposure·constraint checks·driftcost discrepancy·seed분산을 기록한다. 비용0/0.001/0.002 paired stress와 session-block 불확실성은 진단으로만 해석한다. cash/equal30/Ridge/LGBM/MLP를 같은 날짜로 비교한다. 현재 후보는 보존된 참고값이며 proxy와 다른기간 점수를 단순순위로 섞지 않는다. 좋지 않은 결과나 null도 결과다. source/회계 gate 실패 시 멈추고 원인을 남기며 recipe를 끝없이 확장하지 않는다.
+
+최종 pilot 계약 변경: 현재 runner는 총600초(10분)·40epoch 상한이며 이전60분 phase제안은 적용하지 않는다. train2021–23 고정,2024validation만 사용하고 through2024refit을 하지 않는다. DPPP .001/0 비용근사 ablation 각각3seed 및 Ridge/LGBM을 같은 dailyproxy engine에서 비교한다. 실제 source/rawhash/MPS model forward·lastlayergradient·float64cap gate를 포함했다. 실행자는root이고 이 문서 갱신 시 아직fit은0회이다.

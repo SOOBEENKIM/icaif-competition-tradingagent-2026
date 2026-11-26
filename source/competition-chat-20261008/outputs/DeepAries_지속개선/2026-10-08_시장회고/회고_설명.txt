@@ -1,0 +1,121 @@
+2026년 10월 8일 미국 정규장 — 30종목 사후 검토
+운영 중인 모델·계좌·거래 프로그램에는 변경하지 않았다.
+이 자료는 지나간 가격을 본 회고이며, 실현 가능성을 당시 미리 예측했다는 증거나 새로운 검증 성과가 아니다.
+
+가격: Yahoo 공개 1분봉의 정확한 09:30~15:30 매시 30분 OPEN 210개 및 Stock Analysis 일봉 종가 30개. 다른 시각 보간·대체 없음.
+주최 측 체결 피드 및 공식 종가와의 일치는 미확인. NVDA 첫 공식 체결가 234.88 USD, 공개 09:30 분봉 OPEN 약234.93 USD로 차이가 있다.
+종목 수익률은 매수가 대비 종가. 뉴스의 전일 종가 대비 등락률과 다르다. 종가에서는 청산하지 않고 보유액을 평가했다.
+포트폴리오 가정: 시작 USD1m, 현금 수익0, 공매도·레버리지 없음, 종목 상한30%, 매수·매도 각각 거래금액의0.1% 비용. 매도는 라운드2~7 체결가에서만 가능.
+
+1라운드 매수 후 종가까지:
+DIS   +2.1086% ; 2라운드부터 매수 +1.5370%
+GE    +1.8801% ; 2라운드부터 매수 +1.7445%
+NKE   +1.8022% ; 2라운드부터 매수 +0.3176%
+KO    +1.7505% ; 2라운드부터 매수 +1.0302%
+WMT   +1.6176% ; 2라운드부터 매수 +0.7518%
+JPM   +1.2743% ; 2라운드부터 매수 +1.2248%
+BAC   +1.1891% ; 2라운드부터 매수 +1.3613%
+PYPL  +1.1676% ; 2라운드부터 매수 +0.9912%
+AAPL  +1.0658% ; 2라운드부터 매수 +0.8293%
+CVX   +1.0654% ; 2라운드부터 매수 +0.4082%
+CRM   +1.0379% ; 2라운드부터 매수 +1.7010%
+T     +1.0154% ; 2라운드부터 매수 +1.2622%
+V     +0.9962% ; 2라운드부터 매수 -0.1995%
+BA    +0.9952% ; 2라운드부터 매수 +0.7026%
+XOM   +0.8318% ; 2라운드부터 매수 +0.5070%
+NEE   +0.3502% ; 2라운드부터 매수 +0.4414%
+TSLA  +0.2352% ; 2라운드부터 매수 +0.5820%
+GS    +0.2294% ; 2라운드부터 매수 -0.2295%
+JNJ   +0.1015% ; 2라운드부터 매수 +1.4657%
+PFE   -0.2867% ; 2라운드부터 매수 +0.7788%
+META  -0.5038% ; 2라운드부터 매수 -0.2463%
+TMO   -0.8441% ; 2라운드부터 매수 +2.1848%
+LLY   -1.1745% ; 2라운드부터 매수 +3.1321%
+UNH   -1.1801% ; 2라운드부터 매수 +0.5094%
+MSFT  -1.2807% ; 2라운드부터 매수 -1.3739%
+GOOGL -1.5156% ; 2라운드부터 매수 -1.0455%
+CAT   -1.5482% ; 2라운드부터 매수 -2.0815%
+NVDA  -1.8942% ; 2라운드부터 매수 -2.7347%
+AMZN  -2.1793% ; 2라운드부터 매수 -2.0775%
+INTC  -2.9897% ; 2라운드부터 매수 -3.9139%
+
+계좌 비교 (공개 가격으로 계산한 추정치, 공식 점수 아님):
+현재 실제 수량과 현금으로 공개 종가 평가: -0.9677% ; NAV $990,322.59
+첫 공식 매수 수량을 변경 없이 유지: -0.9737%
+첫 공식 NVDA 수량만 2라운드 공개 가격에 매도, LLY 유지: -0.1768%
+5라운드 실제 추가 매수의 종가 기준 기여: +$60.09 (현금 감소에 이미 포함된 거래비용 반영)
+DIS30% + GE30% + 현금40%, 1라운드 매수 후 유지: +1.1359% (사후 최고 두 종목 선택)
+XOM30% + CVX30% + 현금40%, 1라운드 매수 후 유지: +0.5088%
+30종목 및 현금 1/31 동일 비중, 1라운드 매수 후 유지: +0.0747%
+현금100% 유지: 0%
+NVDA·LLY 각30%, 공개 1라운드 매수 및 2라운드 둘 다 매도: -1.1118%
+
+해석:
+어제 하루의 결과로는 NVDA·LLY 두 종목 선택이 비교 대안보다 우수하지 않았다. DIS·GE·NKE·KO·WMT 등이 개장 후 더 높은 수익을 냈다.
+NVDA는 2라운드 반등 가격에 매도했다면 유리했다. LLY는 2라운드까지 하락했다가 반등해 2라운드에서 새로 매수했다면 종가까지 약3.13% 상승했다. 두 종목을 일찍 모두 팔면 더 좋았다는 결론은 성립하지 않는다.
+우리 2라운드는 모델 판단·제출이 없었다. 정상 운영했다면 그때 NVDA를 팔았을지는 이 자료만으로 알 수 없다.
+5라운드 추가 매수 자체는 종가까지 약60달러 이익에 기여했다. 주요 손실은 초기 진입한 두 종목의 종가 하락이다.
+실제 로그에서는 NVDA·LLY 예상 수익률이 3~7라운드 동안 거의 바뀌지 않고 높은 순위를 유지했다. 장중 가격 변화에 대한 입력·예측 민감도 및 종목 집중을 후속 검토 대상으로 기록한다. 예측 기간과 당일 보유 기간은 동일하지 않아 하루 결과만으로 모델 전체 성능을 확정하지 않는다.
+
+출처 및 조회 시각:
+2026-10-09T02:40:30.061317+00:00
+AAPL https://stockanalysis.com/stocks/aapl/history/
+https://query1.finance.yahoo.com/v8/finance/chart/AAPL (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+MSFT https://stockanalysis.com/stocks/msft/history/
+https://query1.finance.yahoo.com/v8/finance/chart/MSFT (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+NVDA https://stockanalysis.com/stocks/nvda/history/
+https://query1.finance.yahoo.com/v8/finance/chart/NVDA (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+INTC https://stockanalysis.com/stocks/intc/history/
+https://query1.finance.yahoo.com/v8/finance/chart/INTC (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+CRM https://stockanalysis.com/stocks/crm/history/
+https://query1.finance.yahoo.com/v8/finance/chart/CRM (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+JPM https://stockanalysis.com/stocks/jpm/history/
+https://query1.finance.yahoo.com/v8/finance/chart/JPM (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+BAC https://stockanalysis.com/stocks/bac/history/
+https://query1.finance.yahoo.com/v8/finance/chart/BAC (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+GS https://stockanalysis.com/stocks/gs/history/
+https://query1.finance.yahoo.com/v8/finance/chart/GS (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+V https://stockanalysis.com/stocks/v/history/
+https://query1.finance.yahoo.com/v8/finance/chart/V (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+PYPL https://stockanalysis.com/stocks/pypl/history/
+https://query1.finance.yahoo.com/v8/finance/chart/PYPL (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+LLY https://stockanalysis.com/stocks/lly/history/
+https://query1.finance.yahoo.com/v8/finance/chart/LLY (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+JNJ https://stockanalysis.com/stocks/jnj/history/
+https://query1.finance.yahoo.com/v8/finance/chart/JNJ (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+UNH https://stockanalysis.com/stocks/unh/history/
+https://query1.finance.yahoo.com/v8/finance/chart/UNH (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+PFE https://stockanalysis.com/stocks/pfe/history/
+https://query1.finance.yahoo.com/v8/finance/chart/PFE (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+TMO https://stockanalysis.com/stocks/tmo/history/
+https://query1.finance.yahoo.com/v8/finance/chart/TMO (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+AMZN https://stockanalysis.com/stocks/amzn/history/
+https://query1.finance.yahoo.com/v8/finance/chart/AMZN (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+TSLA https://stockanalysis.com/stocks/tsla/history/
+https://query1.finance.yahoo.com/v8/finance/chart/TSLA (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+WMT https://stockanalysis.com/stocks/wmt/history/
+https://query1.finance.yahoo.com/v8/finance/chart/WMT (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+NKE https://stockanalysis.com/stocks/nke/history/
+https://query1.finance.yahoo.com/v8/finance/chart/NKE (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+KO https://stockanalysis.com/stocks/ko/history/
+https://query1.finance.yahoo.com/v8/finance/chart/KO (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+CAT https://stockanalysis.com/stocks/cat/history/
+https://query1.finance.yahoo.com/v8/finance/chart/CAT (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+GE https://stockanalysis.com/stocks/ge/history/
+https://query1.finance.yahoo.com/v8/finance/chart/GE (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+BA https://stockanalysis.com/stocks/ba/history/
+https://query1.finance.yahoo.com/v8/finance/chart/BA (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+XOM https://stockanalysis.com/stocks/xom/history/
+https://query1.finance.yahoo.com/v8/finance/chart/XOM (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+CVX https://stockanalysis.com/stocks/cvx/history/
+https://query1.finance.yahoo.com/v8/finance/chart/CVX (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+GOOGL https://stockanalysis.com/stocks/googl/history/
+https://query1.finance.yahoo.com/v8/finance/chart/GOOGL (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+META https://stockanalysis.com/stocks/meta/history/
+https://query1.finance.yahoo.com/v8/finance/chart/META (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+DIS https://stockanalysis.com/stocks/dis/history/
+https://query1.finance.yahoo.com/v8/finance/chart/DIS (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+T https://stockanalysis.com/stocks/t/history/
+https://query1.finance.yahoo.com/v8/finance/chart/T (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)
+NEE https://stockanalysis.com/stocks/nee/history/
+https://query1.finance.yahoo.com/v8/finance/chart/NEE (interval=1m; period1/period2는 해당 미국 정규장; includePrePost=false)

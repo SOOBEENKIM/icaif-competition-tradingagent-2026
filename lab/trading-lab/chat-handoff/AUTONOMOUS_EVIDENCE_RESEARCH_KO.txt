@@ -1,0 +1,41 @@
+자동 새 근거 탐색과 실험 재개
+
+실행 위치
+166.104.16.108
+/home/ssd-990/soobeenkim/icaif_competition_tradingagent_2026
+같은 icaif-research.service의 단일 잠금 안에서 탐색→검산→게시→실험을 순서대로 실행합니다. 중복 감독기는 만들지 않습니다. UI는 기존 icaif-dashboard.service에서 실제 파일을 읽어5초마다 갱신합니다.
+
+대기와 개선의 흐름
+하위 역할이 근거 부족 대기를 요청하면 같은 실험 검토를 반복하지 않습니다. 대기 중 model_strategy가 최신 공개 1차 논문·적합한 기작을, rules_reviewer가 출처·규정·훈련 경계·새로움을, validation_reviewer가 실패 원인·수치·반례를 조사합니다. 세 실제 역할은 직접6방향으로 근거와 반론을 교환하고 현재 가설SHA에 연결한 실제 최종 회신을 남깁니다. 부모의 relay만으로 직접 통신을 대체하지 않습니다. 암호화된 본문은 읽었다고 표시하지 않습니다.
+
+실제 원문 열람·훈련 분석 실행·독립 감사·세 역할의 기록을 감독기가 검산합니다. 검산된 새 근거가 새 실험 가설을 뒷받침할 때만 감독기가 research-evidence에 게시합니다. 같은 논문 버전/설명 변경, 같은 훈련 입력+질문+방법, 단순 실행로그 변경은 새 근거가 아닙니다. 의미ID는 게시 전에 영구 예약하여 중단/재시작에도 중복을 막습니다. 근거 하나는 실험 한 번만 허용하고 종료 후 다시 새 근거를 찾습니다. 새 근거가 부족하면 다른 탐색을 예약하며 성능 개선을 만들어낸 것으로 표시하지 않습니다.
+
+예산과 보호
+최대 탐색900초, 최소 간격3600초, 최근24시간내6회. 새 근거 없음/오류에는1→2→4→6시간 backoff. 이 탐색 예산은 실험 횟수와 별개입니다. GPU는 탐색에 노출하지 않고 모델 적합은 후속 실험에서만 기존 각작업600초/40epoch·동시4GPU 범위로 수행합니다.
+ChatGPT 로그인 Codex를 사용하고 API키 관련 환경변수를 제거합니다. 유료 외부 API0원 계약을 실행 전후 확인합니다. ChatGPT 구독의 사용 한도는 적용되며 탐색/실험은 한도·인증·인터넷·워크스테이션 가동에 영향을 받습니다.
+기존 후보·원본1676개 해시를 실행 전후 검사하고 자동 후보 교체·공식 제출·주문은 하지 않습니다. 탐색 agent는 staging 외의 코드/제어/원장/게시함/훈련 입력을 수정할 수 없습니다. 변경 감지 시 실행을 차단합니다. 상태 손상도 failclosed입니다. 이는 같은 사용자 프로세스의 파일 검산 계약이며 OS의 별도 보안격리나 서명된 증명은 아닙니다.
+
+훈련 실패 진단
+공식 과거 배열에서2021~2023훈련708행만 분리했습니다. X,returns,decision_time,target_end,source_end 외의 배열은 없습니다. 2024개발·닫힌2025시험은 탐색 입력에 포함하지 않았습니다. 18특징의 종목간 일별Pearson IC와2021/22/23연도별 안정성을 NumPy로 계산하고 별도 math.fsum 구현으로 재계산합니다. 상수 특징의 IC는 null/유효일0으로 기록합니다. 상관 진단은 인과성·일반화·실거래 수익의 증명이 아닙니다. 원자료의 당시 공개/수정 이력·가격 조정·일별proxy 등 기존 한계는 유지합니다.
+
+주요 파일
+lab/trading-lab/service/discovery-control.json — 활성/탐색 예산
+lab/trading-lab/service/discovery-state.json — 실제 탐색과 다음 시각·의미ID
+lab/trading-lab/service/discovery/attempts/<id>/ — 원문 provenance·분석·감사·가설·역할검토·telemetry·감독결과
+lab/trading-lab/remote-service/discovery-analysis-registry.json — 승인 고정 스크립트·입력 해시
+lab/trading-lab/research-evidence/{artifacts,requests} — 감독기가 검산 후 게시한 근거
+lab/trading-lab/service/{state.json,results.jsonl,iterations} — 후속 실제 실험
+
+운영
+systemctl --user status icaif-research.service icaif-dashboard.service
+연구 전체 중지: systemctl --user stop icaif-research.service
+연구 전체 재개: systemctl --user start icaif-research.service
+탐색만 중지: discovery-control.json의 enabled=false. 같은 근거 검토를 다시 시작하지 않고 대기는 유지합니다.
+보호 오류는 discovery-state의 blocked_error에 기록하고 실험 재개도 차단합니다. 검산 없이 이 필드를 삭제하거나 후보를 교체하지 않습니다.
+대시보드: 워크스테이션/Mac SSH포워딩 http://127.0.0.1:8765/
+
+검증의 구분
+감독기40개 회귀검사는 임시 모의 자료이며 실제 문헌 열람·GPU 실험 성과가 아닙니다. 실제 원격 탐색/게시/후속 실험 상태는 autonomous-discovery-verification.json과 위 원격 기록으로 별도 확인합니다. 일별 개발 진단을 공식 대회 점수·종전6.020%·다른논문 숫자와 직접 비교하지 않습니다. 이 구성은 개선 과정을 지속하게 하며 특정 성능 달성을 보장하지 않습니다.
+
+첫 실제 검증 결과
+탐색20261011T065937Z-d-e21414aa: 실제 새3역할 재검토·직접6방향교환·현재가설SHA완료바인딩·원문열람·훈련분석·독립감사·원본보존 검산PASS. FR-LUX(arxiv:2510.02986)와 훈련 IC 진단을 감독기가 게시했고, 근거 한 번 소비로 실험20261011T071053Z-7을 실제 재개했습니다. 수정후 동일 탐색의 재검토는 처음시작부터총900초 안에서 완료했고 일별시도/원장/간격을 초기화하지 않았습니다. 기존후보보존1676해시PASS, 두서비스active, 로컬/원격실행파일SHA일치. 후속 실험의 성능개선 여부는 아직 판정하지 않았습니다.

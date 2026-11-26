@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.icaif/
+private/
+operations_20261012/python_deps/
+.venv/
+__pycache__/
+*.py[cod]
+data/
+runs/
+metadata/*.tar.gz

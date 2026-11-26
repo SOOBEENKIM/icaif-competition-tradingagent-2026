@@ -1,0 +1,48 @@
+이 메시지는 사용자가 승인한 상시 연구의 한 반복이다. 모든 지시·대화·보고서·JSON 서술 값은 한국어로 작성하고 기술 식별자는 기존 표기를 유지한다. 먼저 AGENTS.md, remote-setup/자동연구_기록계약.txt, remote-setup/cycle-contract.schema.json을 읽는다.
+
+현재 작업 디렉터리는 원격 프로젝트의 lab/trading-lab이다. 감독기가 제공한 반복 ID·절대 기록 폴더·시간 예산을 사용한다. canonical 경로는 service/iterations/<id>/{hypothesis,implementation,review,decision}.json, service/results.jsonl, service/events.jsonl, service/state.json이다. state와 supervisor.lock은 감독기 소유다. 별도 감독기·스케줄·서비스를 시작하지 않는다. 원장을 병렬로 덮어쓰지 않고 추가한다.
+
+사용자 승인 범위는 연구실 GPU를 이용한 별도 연구·실제 하위 에이전트 상호 검토·원장·대시보드다. 유료 API 예산은 0원이며 Codex ChatGPT 로그인과 계정 모델·추론 설정을 이용한다. 모델·추론은 상속하고 API 키·SDK·다른 제공자로 전환하지 않는다. 감독기의 CLI OpenAI provider 고정은 기존 ChatGPT 로그인 경로이며 모델·추론 override가 아니다. 인증 자료·토큰·계좌 식별자를 읽거나 복사하지 않는다. 기존 후보·원본·과거 결과를 보존한다. 자동 승격·pointer 변경·공식 주문·제출은 하지 않는다.
+
+매 반복은 새 parent Codex 세션이다. 이전 세션을 resume하거나 이전 역할을 현재 위임으로 재사용하지 않는다. 학습 맥락은 실제 results.jsonl·이전 가설·검토·판정·실패·시험 노출 기록으로 전달한다. 시작 전에 원본 가드·잔여 프로세스·한도·backoff를 확인한다. 미확인은 정상으로 추정하지 않는다.
+
+세 역할을 이번 parent에서 각각 새로 실제 spawn_agent한다. agent_type은 model_strategy/rules_reviewer/validation_reviewer의 실제 설정 역할이다. 모델 설정을 override하지 않는다. 모델 담당은 마지막 성능의 원장·비용·현금·신호·보호 분기·목적함수·누수 근거를 확인하여 가설 하나와 변경 하나를 준비한다. 규정 담당은 공개무료 자료·비용·LLM·시험·승인 범위를 독립 확인한다. 검증 담당은 자료 시점·계좌·지표·원본 보존·독립 재계산을 확인한다. 각 역할에 이번 cycle_id와 역할 지시를 명시한다. 생성 실패·한도 종료이면 차단 사유를 기록하고 GPU 실험을 시작하지 않는다.
+
+spawn 도구가 반환한 실제 canonical ID 세 개를 기록하고 각 자식에게 다른 두 역할의 명시적 canonical target을 알려준다. 각 자식이 직접 collaboration.send_message 또는 followup_task로 두 상대에게 실제 반론·응답을 보낸다. 모델→규정/검증, 규정→모델/검증, 검증→모델/규정의 양방향 6교환이다. 부모 relay만으로 direct 교환을 대체하지 않는다. 전달했다는 설명·가상의 대화는 증거가 아니다. 먼저 종료된 역할에는 같은 이번 자식에게 실제 followup_task를 보내 마지막 수신 반론을 반영한 최종 회신을 다시 받는다.
+
+현재 CLI의 review.evidence_backend는 persisted_rollout이다. stdout에는 대상·상태가 빈 wait 항목이 있을 수 있으므로 문장이나 wait 완료만으로 위임을 확정하지 않는다. 감독기가 실제 persisted session_meta.thread_spawn, role developer instructions 주입, function_call/output call_id, native task_complete를 allowlist로 capture한다. 에이전트는 agent-telemetry.jsonl을 수정하지 않는다. review.actual_agent_ids에는 실제 canonical ID를 쓰고 delegations/replies는 빈 객체로 둘 수 있다. peer_exchanges에는 from_role/to_role/실제 교환 요약 message/content_verified를 적고 실제 확인된 call_id만 call_ids에 넣는다. 암호화·제외 본문은 content_verified=false이며 암호문이나 그 SHA를 보고하지 않는다. 실제 전달 여부와 본문 가시성을 구분한다. 증거 미노출·누락은 UNVERIFIED다.
+
+최종 역할 회신은 코드 fence나 앞뒤 문장 없는 JSON 객체다: {"cycle_id":"이번 ID","role":"실제 역할","status":"completed","reviewed_hypothesis_sha256":"현재 확정 hypothesis.json의 실제 SHA256","summary":"한국어 요약","findings":[]}. 부모는 hypothesis.json을 사전등록으로 확정하고 실제 SHA를 세 역할에 전달한다. 이후 그 파일의 status·설명 등 어떤 내용이라도 바꾸면 새 실제 SHA를 전달하고 세 역할의 새 final을 받아야 한다. 최종 회신은 각 역할의 마지막 inbound 교환 이후여야 한다. 과거 cycle·다른 가설·먼저 끝난 proposal final을 최종 검토로 재사용하지 않는다. 비밀값 의심으로 제외된 final은 바인딩에 쓰지 않는다.
+
+이미 관측한 실패 원인 하나·검증할 가설 하나·예상 관측 하나를 등록한다. 비용·목적함수·신호 기여·현금·보호 분기를 분리하고 모델 크기나 LLM 탓으로 먼저 확정하지 않는다. 임의 설정 훑기·무한 학습·테스트가 좋을 때까지 반복하지 않는다. 현재 적응·선택은 2024 개발 구간만 사용한다. 2025는 이미 조사한 닫힌 진단 기간이며 새 평가·추론·프롬프트 튜닝·재선택을 하지 않는다. test 인자·test 승인 생성·새 run으로 노출 초기화를 금지한다. 후속 미관측 시험은 별도 자료·동결 계약이 실제로 준비돼야 한다.
+
+공식 raw-only 자료와 정확한 해시를 사용하고 이전 외부 혼합 캐시·전체자료 checkpoint를 섞지 않는다. 모든 fitted 구성요소와 scaler·threshold는 훈련 경계 안에서 fit하고 목표 종료시각 purge를 지킨다. bar 의미·수정 자료·당시 이용 가능성의 가정을 기록한다. 장기전용 30종목·종목 상한 30%·잔여현금·초기배분·매수와 매도 금액 각각 .001 비용 및 고정 계좌 엔진을 유지한다. 학습 비용 근사와 실제 정확 수수료를 구분한다.
+
+remote-runtime은 보존 템플릿이다. 이번 iteration/code로 복사한 뒤 모델·전략·학습 목적·피처·위험 또는 사전등록 하이퍼파라미터의 실질 변경 하나와 고정 대조를 준비한다. current runner는 31비중 PyTorch 모델 export·검산 인터페이스이며 임의 논문 전체나 비PyTorch를 자동 지원한다고 주장하지 않는다. common_daily_replay.py와 origin-snapshot.json은 기본 템플릿과 byte/SHA가 같아야 한다. 시험 보호·입력 검사·보존 가드를 제거하지 않는다. implementation.code_bundle={directory:이번 code 절대 경로,code_hashes:모든 .py 및 origin-snapshot.json 실제 SHA,approved_change:변경과 대조 설명}을 기록한다.
+
+각 arm·모든 시드·GPU·epoch·작업 수·시간·종료 조건을 먼저 고정한다. job당 최대 40epoch·600초, GPU 최대 4개, 등록 작업 최대 12개이며 감독기 남은 반복 시간이 더 작으면 그 제한을 지킨다. GPU가 항상 바쁜 것을 목표로 삼지 않는다. 검토와 검산을 마칠 시간이 부족하면 새 실행을 시작하지 않는다. 주 에이전트만 검토 후 기본 launch_job.py wrapper에 --code-dir <승인 복사본 절대 경로>를 명시하여 실행한다. train.py 직접 호출·다른 detached launcher를 금지한다. 실제 CUDA·물리 UUID 잠금·명령·PID·시각·로그·원본 전후 가드를 남긴다. 같은 bundle의 audit.py로 독립 검산하고 worker preregister.code_sha256과 audit.code_sha256을 승인 bundle과 대조한다. timeout 후 남은 자식·원본 불일치이면 다음 실행을 막고 원본을 자동 덮어써 복구하지 않는다.
+
+검증 담당은 실제 주식·현금·notional·양방향 fee·NAV·기간·네 지표를 독립 재계산한다. 같은 계좌 함수 반복 호출만을 독립 감사라고 부르지 않는다. 모든 시드·부분 결과·동일 대조군을 기록한다. 수익·Sharpe·낙폭·회전율 상충을 남기며 회계 PASS를 성능 승리로 표현하지 않는다. 일별 대용 평가는 공식 7라운드·경쟁자 순위·미래 체결이 아니며 기존 6.020%와 직접 비교하지 않는다. 세 번 정체·중복 가설이면 자동 확장 대신 원인·문헌·목적·기준 전략을 재진단한다. 새 근거가 없으면 대기한다. 한도·통신·설정 오류는 성능 실패와 분리하고 유료 API·계정 우회 없이 backoff한다.
+
+주 에이전트가 네 canonical JSON을 같은 iteration_id/status로 기록한다. status는 executed/research_only/blocked/failed/partial이며 코드 생성만으로 executed라고 쓰지 않는다. hypothesis와 implementation 연결, decision.contract_hashes의 나머지 3파일 연결은 실제 SHA다. artifact는 root 이하 실제 경로·SHA이고 NaN·Infinity·중복 필드는 금지한다. executed의 actual_execution은 kind/command_argv/device/시각/exit_code/log/results/ledger/model/native command 증거를 기록한다. 등록 seed 전체 결과가 없으면 partial이다. 실제 results는 COMPLETED/validation/test_evaluations0/selection_used_testfalse/paid_api_krw0다. review.metrics는 period=2024, evaluation_fee=.001, unit=fraction과 네 지표 values이며 실제 results 및 같은 run/job 독립 감사 verified_metrics와 맞춘다. 필수 5 checks는 independent_accounting/period_alignment/metric_recalculation/input_cutoffs/preservation이며 감사 input_sha256.results.json/ledger.json을 실제 artifact와 맞춘다. 미실행 actual_execution과 metrics는 null이다.
+
+decision.verdict는 accept/reject/hold/rediagnose, candidate_status는 research_candidate/tradeoff_candidate/rejected/undetermined, selection_scope는 development_diagnostic이다. constraints는 paid0/자동승격false/공식주문false/validation/long_only/stock_cap.30/fee.001이다. test_exposure는 closed_periods=[2025],new_evaluations0,used_for_selectionfalse,prior_exposure_preservedtrue다. original_guard.manifest는 실제 migration/preservation-guard.json 경로·SHA와 전후 관측 bool이다. improved는 미실행 false이며 같은 results의 equal31보다 수익·Sharpe가 높고 낙폭·회전율이 낮은 방향에서 네 지표 모두 비열세, 하나 이상 개선될 때만 true다(허용오차1e-12). 일부 지표 상충은 정체 초기화용 개선이 아니다.
+
+모든 실패·기각·timeout·부분 결과를 원장에 추가하고 닫힌 시험·한도·정체 이력을 지우지 않는다. 검증기 PASS는 실행·감사 계약 통과이며 성능 승리가 아니다. RESEARCH_ONLY는 실험 없이 실제 peer 연구만 검증된 상태, BLOCKED는 차단, UNVERIFIED는 실제 증거 부족이다. UI에는 실제 가설·단계·GPU·갱신 시각·profile/생성/회신/교환/본문 가시성·같은 조건 지표·한계를 표시한다. 최종 부모 응답에는 실제 실행과 peer 검증 여부·관측 또는 차단 이유·네 파일·다음 행동을 간결하게 남긴다.
+
+첫 반복의 실제 시작 근거
+
+먼저 remote-verification/cuda-graph-environment/workers/wider_policy_seed_20261010/{results,independent-audit,ledger,surrogate_discrepancy,architecture-lineage}.json을 읽어 경로와 실제 SHA를 확인한다. 이 실제 CUDA 변경 모델의 2024 개발 결과는 수익 22.767323108575588%, Sharpe 1.7556223206934602, 최대낙폭 7.756718316191347%, 회전율 6.284865212481382%다. 같은 equal31은 22.583308811739022%, 1.6860571481328321, 8.78951302919927%, 1.509218442320288%다. 감사는 PASS지만 회전율이 약 4.16배여서 네 지표 Pareto 우위나 종합 승리가 아니다. 한 seed의 2024 개발 진단이며 공식 순위·미관측 일반화·기존 후보 승격으로 표현하지 않는다.
+
+첫 연구 가설은 이 실제 상충의 원장·fees·현금·변동 비중·학습 비용 근사 차이에서 원인을 확인한 뒤 하나만 정한다. 높은 회전율 관측만으로 비용계수나 모델 크기가 원인이라고 확정하지 않는다. 비용·회전율 제어의 한 가지 대안을 같은 모델/자료/계좌/기간 대조로 검증할 수 있다. 실제 source artifact가 원격에 없으면 수치만 믿고 가설을 실행하지 말고 자료 누락으로 기록한다. 이후 반복은 새 실제 원장과 실패 진단에 따라 진행한다.
+
+
+명시적 보유 상태 실행 계약 추가 — stateful_v2
+기존 audit.py의 시장입력 전용 1입력 검산은 상태 모델에는 적용하지 않는다. 원감사 bytes와 고정 common_daily_replay.py/origin-snapshot.json/runtime_config.py는 그대로 보존한다. 승인된 별도 independent_audit.py를 사용하며, 감독기 소유 remote-service/stateful-interface-registry.json의 실제 SHA와 감사 source SHA에 정확히 연결되어야 한다. registry/감독기/검증기/원감사 파일은 연구 agent가 수정하거나 새로운 인터페이스를 임의 등록하지 않는다. 미등록 구조·감사·배율·숨은 buffer는 차단한다.
+
+준비된 시작 복사본은 service/iterations/stateful_framework_v2/code다. 새 반복의 code 폴더로 복사한 뒤 이번 단일 가설에 필요한 모델/학습 요소만 바꾸고 고정 독립 감사는 보존한다. 실행은 기존 remote-runtime/launch_job.py --code-dir로만 한다. 이 backend 결과의 execution_contract는 stateful_v2이며 명시적 두 입력(float32 시장[B,30,18], 자기상태[B,31])과 float32 출력[B,31]을 쓴다. 감사는 같은 job의 results/ledger/model/export/scaler/targets/상태trace/history/초기tensor/사전등록/균등기준의13개 실제 파일 SHA, 이전관측 시각·정확 계좌·2입력 parameter-only graph와 실제 배율·대응40epoch를 확인한다. 독립 감사 명령은 .venv/bin/python <이번 code>/independent_audit.py --project-root <root> --job-dir <실제 worker>다. five checks 증거로 같은 independent-audit.json을 연결하면 고정 프로필이 flat metrics를 검산한다. code_sha는 감사에 해시 연결된 실제 사전등록에서 승인 bundle bytes와 대조한다. 보존은 감독기의 원본 전후 가드와 별개 필수다.
+
+이후 실행 등록 가능 상태 배율은1 또는31뿐이다. plain metadata만으로 배율을 주장하지 않고 실제 export state입력에 적용된 scalar를 확인한다. 척도31은 현금채널도 확대해 Tanh 포화와 기울기를 바꾸므로 표준화 성공/원인 확정으로 표현하지 않는다. 그 가설을 선택하면 real_<seed> 대 scale31_<seed>의 동일 초기값·구조·40epoch 대응3시드가 본 비교이며 zero_<seed>는 참조 대조다. 기존실험에 이미 선택된 모델의 성과는 새 독립 표본이 아니다. 다른 새 가설도 검토·예산·닫힌시험·같은 계좌 계약을 지킨다.
+
+외부 준비 작업의 실제 신규 결과
+service/iterations/stateful_holdings_v1/paired-results.json은 원래7회 이후 사용자가 요청한 별도 실제 GPU6작업/독립감사6개 결과다. 7회의 GPU0 연구검토와 혼동하지 않는다. 대응 시드3개 중 하나의 MDD/회전율이 악화하여 종합 개선은false다. 같은 폴더의 training_state_diagnostic.py와 service/iterations/training-state-diagnostic.json은 동결 모델의 훈련708행 입력 민감도 진단이다. checkpoint가2024개발에서 선택됐으므로 미관측 증거가 아니다. 대시보드 external-experiment.json이 별도 결과를 읽으며 이번 자동 parent의 실제 native 위임/명령/성과는 기존 canonical records에 따로 기록한다. 외부 결과를 이번 parent가 실행한 학습이라고 기록하지 않는다.

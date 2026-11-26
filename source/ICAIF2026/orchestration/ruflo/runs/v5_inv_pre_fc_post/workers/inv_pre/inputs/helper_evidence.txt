@@ -1,0 +1,575 @@
+Originalsmallimplementation; NOT2026novel; financialportfolioadvantageunverified. Neverreadoriginalmarketprices/auth/weights inreview.
+{
+  "started_utc": "2026-10-03T21:15:03+00:00",
+  "completed_utc": "2026-10-03T21:24:24.442286+00:00",
+  "maximum_seconds": 1800,
+  "unique_primary_sources": 3,
+  "sources": [
+    "https://arxiv.org/html/2508.19609v1",
+    "https://arxiv.org/abs/2310.06625v4",
+    "https://github.com/thuml/iTransformer"
+  ],
+  "candidate": "iTransformer-inspired supervisedholdingreturn pointmodel",
+  "financial_evidence": "FinCastUS71/US14L benchmarking verifiedbutiTransformerabsent; directequityperformanceunverified",
+  "reason": "differenttargetobjective andcrossassetattention, feasibleexistingCPU/no externalweights orinputs",
+  "hypothesis_not_verified_advantage": true,
+  "science_only_after_exact_independent_prereview": true
+}
+
+FILE experiments/continuous_research_v4_20261003/corrected_comparison.py SHA256 b6dd3e66ef122185e534445a2b3bb57c51a72d1507bb8f1e03a1ce77becee9e0
+"""Explicit predictor/allocator/executor/evaluator; corrected submission-time marks."""
+import json,sys,hashlib,time
+from pathlib import Path
+from datetime import datetime,timezone
+import numpy as np
+import pandas as pd
+import joblib
+from scipy.stats import spearmanr
+from purge_calibration import ROOT,EXP,V2,V3,DailyReplay,features,sha,save
+from clock_contract import allocation
+sys.path.insert(0,str(V2))
+from ledger import rebalance
+from validation import Independent
+MODELS=['B0','B1','B2','MC','MG','MS']
+class Guard:
+ def __init__(self,folder,reg):
+  self.folder=folder;self.reg=reg;self.path=folder/'execution_ledger.json';self.data=json.loads(self.path.read_text()) if self.path.exists() else {'started_utc':datetime.now(timezone.utc).isoformat(),'calls':[]}
+ def time(self):assert (datetime.now(timezone.utc)-datetime.fromisoformat(self.data['started_utc'])).total_seconds()<10800,'elapsed limit'
+ def reserve(self,kind,key):
+  self.time();assert sum(c['kind']==kind for c in self.data['calls'])<self.reg['limits'][kind],kind
+  assert not any(c['key']==key for c in self.data['calls'])
+  if kind in ['reference','candidate','retry']:assert sum(c['kind'] in ['reference','candidate','retry'] for c in self.data['calls'])<25
+  self.data['calls'].append({'kind':kind,'key':key,'status':'RESERVED','utc':datetime.now(timezone.utc).isoformat()});save(self.path,self.data)
+ def finish(self,key,status='COMPLETED_VALIDATED'):
+  next(c for c in self.data['calls'] if c['key']==key)['status']=status;save(self.path,self.data)
+
+def decision(r,i,name,q,cash,mu=None,entered=False):
+ cut,k,h,reason=r.window(i,140);assert reason=='VALID';px=r.values[h[-1],:,3].copy();assert np.isfinite(px).all() and (px>0).all();value=float(cash+q@px);u=q*px/value
+ if name=='B0':a={'action':'HOLD_SHARES','weights':None,'estimated_benefit':None,'estimated_cost':0.,'margin':.0002}
+ elif name in ['B1','B2']:
+  target=np.full(30,(1. if name=='B1' else .25)/30) if not entered else (np.minimum(u,.3) if (u>.3).any() else None)
+  a={'action':'TARGET' if target is not None else 'HOLD_SHARES','weights':None if target is None else target.tolist(),'estimated_benefit':None,'estimated_cost':.001*float(np.abs((target if target is not None else u)-u).sum()),'margin':.0002}
+ else:a=allocation(mu,u)
+ return {'decision_at':cut.isoformat(),'execution_at':r.labels[i].isoformat(),'quote_asof':r.completions[h[-1]].isoformat(),'bar_completed_at':r.completions[h[-1]].isoformat(),'available_at':r.completions[h[-1]].isoformat(),'quote_source':'last modeled completed raw close; availability assumed','past_quote':px.tolist(),'current_weights':u.tolist(),'decision_nav':value,'input_sha256':hashlib.sha256(r.values[h].tobytes()+r.labels[h].asi8.tobytes()).hexdigest(),**a}
+
+def simulate(r,ind,name,block,info,forecasts,out,guard):
+ cash=1e6;q=np.zeros(30);last=np.zeros(30);entered=False;dec=[];fills=[];marks=[];pts=[];pre=[];grosses=[];quality=[];mapping=dict(zip(info['indices'],info['next_endpoints']))
+ events=sorted([(r.labels[i],1,'open',i) for i in info['valuation_indices']]+[(r.completions[i],0,'close',i) for i in info['valuation_indices']]);pending={}
+ # Submission targets are fixed with past-only marks BEFORE execution prices are read.
+ for t,_,kind,i in events:
+  guard.time()
+  if kind=='open' and i in mapping:
+   mu=None if name.startswith('B') else np.array(forecasts[name][i]['prediction_return']);d=decision(r,i,name,q,cash,mu,entered);d.update(index=int(i),cash_before=cash,shares_before=q.tolist(),model_id=name)
+   pending[i]=d
+  px=r.values[i,:,3 if kind=='close' else 0];good=np.isfinite(px)&(px>0);last[good]=px[good];before=float(cash+q@last)
+  if kind=='close':
+   final=r.labels[i].strftime('%H:%M')==('12:00' if r.days[i] in r.cfg['early_close_dates'] else '15:00');marks.append({'time':t.isoformat(),'index':i,'kind':'close','nav':before,'cash':cash,'shares':q.tolist(),'daily_close':final})
+   if final:pts.append({'time':t.isoformat(),'nav':before})
+   continue
+  marks.append({'time':t.isoformat(),'index':i,'kind':'open_before','nav':before,'cash':cash,'shares':q.tolist(),'daily_close':False});pre.append((t,before));pts.append({'time':t.isoformat(),'nav':before});gross=fee=0.
+  if i in pending:
+   d=pending.pop(i);target=d['weights'];d['missing_execution_prices']=not good.all()
+   if target is not None and good.all():
+    previous=q.copy();cash,q,delta,gross,fee=rebalance(cash,q,px,np.array(target),.001);entered=True
+    for j in np.flatnonzero(abs(delta*px)>1e-7):fills.append({'time':t.isoformat(),'index':i,'ticker':r.symbols[j],'price':float(px[j]),'shares_before':previous[j],'shares_after':q[j],'delta_shares':delta[j],'gross_notional':abs(delta[j]*px[j]),'fee':.001*abs(delta[j]*px[j])})
+   after=float(cash+q@last);assert abs(after-before+fee)<1e-6
+   end=mapping[i];m=r.mapping(i,end,140);d.update(cash_after=cash,shares_after=q.tolist(),nav_before=before,nav_after_fee=after,gross_notional=gross,fee=fee,forecast_endpoint=m['endpoint_time']);dec.append(d)
+   if not name.startswith('B'):
+    truth=r.target(i,end);raw=np.array(forecasts[name][i]['prediction_return']);corr=float(spearmanr(raw,truth).statistic) if np.ptp(raw)>0 and np.ptp(truth)>0 else None
+    quality.append({'index':i,'origin':t.isoformat(),'endpoint':m['endpoint_time'],'rank_ic':corr,'mae':float(np.mean(abs(raw-truth))), 'raw_prediction':raw.tolist(),'realized_return':truth.tolist()})
+   marks.append({'time':t.isoformat(),'index':i,'kind':'open_after','nav':after,'cash':cash,'shares':q.tolist(),'daily_close':False})
+  grosses.append(gross)
+ final=float(cash+q@last);before=np.array([v for _,v in pre]);end=np.r_[before[1:],final];ret=end/before-1;navs=np.array([x['nav'] for x in pts]);std=ret.std(ddof=1)
+ summary={'model_id':name,'block':block,'net_return':final/1e6-1,'sharpe':float(42*ret.mean()/std) if std>0 else 0.,'mdd':float((1-navs/np.maximum.accumulate(navs)).max()),'turnover':float((np.array(grosses)/before).mean()),'fee':float(sum(x['fee'] for x in dec)),'final_nav':final,'decision_rounds':len(dec),'evaluation_rounds':len(pre),'rebalance_rounds':sum(x['gross_notional']>0 for x in dec),'daily_close_points':sum(x['daily_close'] for x in marks),'average_stock_exposure_after_decision':float(np.mean([1-x['cash_after']/x['nav_after_fee'] for x in dec])),'rank_ic':float(np.mean([x['rank_ic'] for x in quality if x['rank_ic'] is not None])) if any(x['rank_ic'] is not None for x in quality) else None}
+ out.mkdir(parents=True);save(out/'decisions.json',dec);save(out/'marks.json',marks);save(out/'quality.json',quality);pd.DataFrame(fills,columns=['time','index','ticker','price','shares_before','shares_after','delta_shares','gross_notional','fee']).to_csv(out/'trades.csv',index=False);pd.DataFrame(pts).to_csv(out/'valuation.csv',index=False);pd.DataFrame({'time':[t.isoformat() for t,_ in pre],'nav_before':before,'nav_after_period':end,'gross_notional':grosses,'net_return':ret}).to_csv(out/'periods.csv',index=False);save(out/'summary.json',summary)
+ verify(r,ind,out,info)
+ save(out/'completion.json',{'status':'COMPLETED_VALIDATED','files':{p.name:sha(p) for p in out.iterdir() if p.is_file()}});return summary
+
+def verify(r,ind,out,info):
+ d=json.loads((out/'decisions.json').read_text());events=json.loads((out/'marks.json').read_text());cash=1e6;q=np.zeros(30);quote=np.zeros(30);err=0.;by={x['index']:x for x in d};tr=pd.read_csv(out/'trades.csv');group={int(i):g for i,g in tr.groupby('index')};daily=0
+ for e in events:
+  i=e['index'];kind=e['kind'];raw=ind.v[i,:,3 if kind=='close' else 0];ok=np.isfinite(raw)&(raw>0)
+  if kind!='open_after':quote[ok]=raw[ok]
+  if kind=='open_before' and i in by:
+   row=by[i];cut=pd.Timestamp(row['decision_at']);assert cut.strftime('%H:%M')=='09:09';k=int(ind.completions.searchsorted(cut,side='right'));past=ind.v[k-1,:,3];pastnav=float(cash+q@past);u=q*past/pastnav
+   assert pd.Timestamp(row['quote_asof'])==ind.completions[k-1]<=cut and np.allclose(past,row['past_quote']) and np.allclose(u,row['current_weights'],atol=1e-12) and abs(pastnav-row['decision_nav'])<1e-6
+   assert row['input_sha256']==hashlib.sha256(ind.v[k-140:k].tobytes()+ind.labels[k-140:k].asi8.tobytes()).hexdigest()
+  if kind=='open_after':
+   row=by[i];fee=0.;gross=0.;signed=0.
+   if i in group:
+    for x in group[i].to_dict('records'):
+     j=r.symbols.index(x['ticker']);assert abs(x['price']-raw[j])<1e-10 and abs(x['shares_before']-q[j])<1e-8;q[j]+=x['delta_shares'];signed+=x['delta_shares']*raw[j];gross+=abs(x['delta_shares']*raw[j]);fee+=.001*abs(x['delta_shares']*raw[j])
+   cash-=signed+fee;assert abs(fee-row['fee'])<1e-6 and abs(gross-row['gross_notional'])<1e-6 and np.allclose(q,row['shares_after'],atol=1e-8) and abs(cash-row['cash_after'])<1e-6
+   if row['weights'] is not None and not row['missing_execution_prices']:assert np.allclose(q*raw/(cash+q@quote),row['weights'],atol=1e-12)
+   if row['action']=='HOLD_SHARES':assert gross==0
+  err=max(err,abs(cash+q@quote-e['nav']));assert err<1e-5 and cash>=-1e-5 and (q>=-1e-9).all();daily+=bool(e['daily_close'])
+ assert daily==15 and len(d)==15
+ expected=[r.labels[x].isoformat() for x in info['indices'][1:]]+[r.completions[info['valuation_indices'][-1]].isoformat()];assert [x['forecast_endpoint'] for x in d]==expected
+ periods=pd.read_csv(out/'periods.csv');pts=pd.read_csv(out/'valuation.csv');s=json.loads((out/'summary.json').read_text());rr=periods.nav_after_period/periods.nav_before-1;sd=rr.std(ddof=1);values=[pts.nav.iloc[-1]/1e6-1,42*rr.mean()/sd if sd>0 else 0.,(1-pts.nav/pts.nav.cummax()).max(),(periods.gross_notional/periods.nav_before).mean()]
+ for k,v in zip(['net_return','sharpe','mdd','turnover'],values):assert abs(s[k]-float(v))<1e-8
+ sys.path.insert(0,str(ROOT/'vendor/starter-kit'));from kit.evaluation import evaluate
+ kit=evaluate({'periods':[{'nav_before':str(b),'nav_after_period':str(e),'traded_notional':str(g)} for b,e,g in zip(periods.nav_before,periods.nav_after_period,periods.gross_notional)],'valuation_points':[str(x) for x in pts.nav]})
+ for key,value in zip(['cumulative_return','sharpe_ratio','maximum_drawdown','turnover'],values):assert abs(float(kit['metrics'][key])-value)<1e-8
+ save(out/'validation.json',{'status':'PASS','past_only_account_marks_verified_from_independent_raw_arrays':True,'target_holding_endpoints_match':True,'daily_close15points':True,'ledger_max_error_usd':err,'kit_formula_pass':True,'availability_verified':False})
+
+def main():
+ f=EXP/'cycles/29_corrected_six_candidate';f.mkdir(parents=True,exist_ok=True);cfg=json.loads((V2/'base_config.json').read_text());cfg['cutoff_before_open_minutes']=21;r=DailyReplay(cfg);ind=Independent(cfg);blocks={b:r.daily_block(info) for b,info in cfg['development_blocks'].items()};reg={'cycle':f.name,'hypothesis':'Repair as-of-account allocation and recalibrated boundaries before assessing preserved models; add B2 to distinguish stock exposure','models':MODELS,'blocks':blocks,'new_settings':['MG_purged_calibration','MS_purged_calibration','B2_initial25pct_then_fixedshares'],'limits':{'reference':12,'candidate':12,'retry':1,'model_load':2,'prediction_origin':124,'chronos_cache_origin':60,'elapsed_seconds':10800,'new_fits':0},'account_total_cap':25,'all_account_kinds_counted':True,'new_holdout_use':False,'sampling':0,'optimizer_updates':0,'seed':20261003,'selection':{'basic':'validation passed; mean_return>0; mean_excess_vs_B2>0','path_A':'meanreturn>=MC+.001; worstMDD<=MC; meanturnover<=MC','path_B':'meanreturn>=MC-.001; worstMDD<=.8MC; meanturnover<=.8MC; MCzero requires nonworsening'},'instruction_sha256':sha(EXP/'instruction.txt'),'code_sha256':{p.name:sha(p) for p in EXP.glob('*.py')},'registered_utc':datetime.now(timezone.utc).isoformat()}
+ if (f/'hypothesis.json').exists():
+  old=json.loads((f/'hypothesis.json').read_text());assert old['code_sha256']==reg['code_sha256'];reg=old
+ else:save(f/'hypothesis.json',reg)
+ if (f/'completion.json').exists():print('already completed; no new models/accounts');return
+ guard=Guard(f,reg);models={};forecasts={k:{} for k in ['MC','MG','MS']};pp=f/'predictions';pp.mkdir(exist_ok=True)
+ for name in ['MG','MS']:
+  path=EXP/'cycles/28_purged_calibration'/(name+'_calibrated.joblib');assert sha(path)==json.loads((path.parent/(name+'_provenance.json')).read_text())['checkpoint_sha256'];guard.reserve('model_load','load_'+name);models[name]=joblib.load(path);guard.finish('load_'+name)
+ for b,info in blocks.items():
+  original=pd.read_csv(V2/'cycles/10_daily_horizon/runs'/('M1_daily_partial_top10_'+b)/'decisions.csv',keep_default_na=False).set_index('index')
+  for i,j in zip(info['indices'],info['next_endpoints']):
+   m=r.mapping(i,j,140);cut,_,h,reason=r.window(i,140);assert reason=='VALID';identity=hashlib.sha256(r.values[h].tobytes()+r.labels[h].asi8.tobytes()).hexdigest()
+   for name in ['MC','MG','MS']:
+    cache=pp/(name+'_'+str(i)+'.json')
+    if cache.exists():p=json.loads(cache.read_text());assert p['input_sha256']==identity and p['mapping']==m
+    elif name=='MC':
+     guard.reserve('chronos_cache_origin','cache_'+str(i));source=V2/str(original.loc[i,'forecast_cache']);p=json.loads(source.read_text());assert p['input_sha256']==identity and p['mapping']['endpoint_time']==m['endpoint_time'];p={**p,'source_cache':str(source),'source_sha256':sha(source),'mapping':m,'clock_reuse_reason':'identical actual inputbytes, planned target, seed and frozen checkpoint; cutoff moved09:29to09:09 without changing available history','legacy_median_ratio_is_not_expected_return':True};save(cache,p);guard.finish('cache_'+str(i))
+    else:
+     guard.reserve('prediction_origin',name+'_'+str(i));model=models[name];rawprob=model['classifier'].predict_proba(features(r,i,j,name=='MS'))[:,1];mu=model['calibrators'][m['endpoint_field']].predict(rawprob);assert np.isfinite(mu).all();p={'model_id':name,'prediction_return':mu.tolist(),'raw_probability':rawprob.tolist(),'mapping':m,'input_sha256':identity,'checkpoint_sha256':sha(EXP/'cycles/28_purged_calibration'/(name+'_calibrated.joblib'))};save(cache,p);guard.finish(name+'_'+str(i))
+    forecasts[name][i]=p
+ # End-to-end snapshot, predictor, trade decision and target invariance with held shares.
+ first=next(iter(blocks.values()));i=first['indices'][0];j=first['next_endpoints'][0];_,_,h,_=r.window(i,140);mask=np.arange(len(r.values))>h[-1];original=r.values[mask].copy();q=np.full(30,100.);cash=500000.;probe=[]
+ try:
+  for name in ['MC','MG','MS']:
+   baseline=decision(r,i,name,q,cash,np.array(forecasts[name][i]['prediction_return']),True)
+   for mutation in ['deleted','extreme']:
+    r.values[mask]=np.nan if mutation=='deleted' else 1e9
+    if name=='MC':mu=np.array(forecasts[name][i]['prediction_return'])
+    else:
+     guard.reserve('prediction_origin','probe_'+name+'_'+mutation);model=models[name];mu=model['calibrators']['open'].predict(model['classifier'].predict_proba(features(r,i,j,name=='MS'))[:,1]);guard.finish('probe_'+name+'_'+mutation)
+    after=decision(r,i,name,q,cash,mu,True);assert after==baseline;r.values[mask]=original;probe.append({'model_id':name,'mutation':mutation,'prediction_target_action_and_snapshot_invariant':True,'MC_scope':'hash-validated cached forecast' if name=='MC' else 'fresh classifier call'})
+ finally:r.values[mask]=original
+ save(f/'end_to_end_causality.json',{'status':'PASS','probes':probe,'future_execution_price_not_in_allocator_interface':True,'actual_receipt_can_change':True})
+ rows=[]
+ for name in MODELS:
+  for b,info in blocks.items():
+   out=f/'runs'/(name+'_'+b)/'attempt1';key=name+'_'+b
+   if (out/'completion.json').exists():
+    seal=json.loads((out/'completion.json').read_text());assert all(sha(out/n)==v for n,v in seal['files'].items());rows.append(json.loads((out/'summary.json').read_text()));continue
+   guard.reserve('reference' if name.startswith('B') else 'candidate',key)
+   try:rows.append(simulate(r,ind,name,b,info,forecasts,out,guard));guard.finish(key)
+   except Exception:guard.finish(key,'FAILED');raise
+ df=pd.DataFrame(rows);df.to_csv(f/'model_comparison.csv',index=False);agg=df.groupby('model_id').agg(mean_return=('net_return','mean'),mean_sharpe=('sharpe','mean'),worst_mdd=('mdd','max'),mean_turnover=('turnover','mean'),total_fees=('fee','sum'),mean_stock_exposure=('average_stock_exposure_after_decision','mean'),mean_rank_ic=('rank_ic','mean'));ranks=[]
+ for b,g in df.groupby('block'):
+  rank=pd.DataFrame({c:g[c].rank(method='average',ascending=a) for c,a in [('net_return',False),('sharpe',False),('mdd',True),('turnover',True)]});rank['model_id']=g.model_id;rank['block']=b;rank['mean_rank']=rank[['net_return','sharpe','mdd','turnover']].mean(axis=1);ranks.append(rank)
+ rr=pd.concat(ranks);rr.to_csv(f/'same_set_ranks.csv',index=False);agg['mean_rank_same6']=rr.groupby('model_id').mean_rank.mean();agg.to_csv(f/'aggregate_comparison.csv');save(f/'completion.json',{'status':'COMPLETED_VALIDATED','actual_account_attempts':sum(c['kind'] in ['reference','candidate','retry'] for c in guard.data['calls']),'actual_new_fits':0,'new_prediction_origins':sum(c['kind']=='prediction_origin' for c in guard.data['calls']),'chronos_cached_origins':60,'model_loads':2,'overall_goal_met':False,'current_stage':'corrected clock development comparison only'})
+ state=json.loads((EXP/'research_state.json').read_text());state.update(phase='corrected_six_candidate_completed',actual_new_accounts=24,actual_new_forecast_origins=124,next_action='interpret exposure versus B2 and sequential-fold rawscores; then G1/D1 source and device preflight in separate finite cycle',current_model_jobs=0);save(EXP/'research_state.json',state);print(agg.to_json(orient='index'))
+if __name__=='__main__':main()
+
+FILE experiments/continuous_research_v4_20261003/clock_contract.py SHA256 b6df1abb7b7dd73382cf83f270f8c15491fc0d561611ee9d9709a6cacbe8801b
+"""Pure submission-time decision contract. No model training or account replay."""
+import json,hashlib
+from datetime import datetime,timedelta
+from zoneinfo import ZoneInfo
+import numpy as np
+ET=ZoneInfo('America/New_York')
+
+def decision_time(execution_at,round_id):
+    assert execution_at.tzinfo is not None and 1<=round_id<=7
+    return execution_at.replace(hour=9,minute=10,second=0,microsecond=0)-timedelta(minutes=1) if round_id==1 else execution_at-timedelta(minutes=6)
+
+def freeze(observations,account,at):
+    assert at.tzinfo is not None
+    assert datetime.fromisoformat(account['available_at'])<=at
+    past=[x for x in observations if datetime.fromisoformat(x['bar_completed_at'])<=at and datetime.fromisoformat(x['available_at'])<=at]
+    assert past
+    quote=max(past,key=lambda x:datetime.fromisoformat(x['available_at']))
+    cash=float(account['cash']);q=np.array(account['shares'],dtype=float);px=np.array(quote['close'],dtype=float)
+    assert len(q)==len(px)==30 and np.isfinite(px).all() and (px>0).all()
+    nav=cash+float(q@px);u=q*px/nav
+    identity={'decision_at':at.isoformat(),'quote_asof':quote['bar_completed_at'],'quote_available_at':quote['available_at'],'account_asof':account['asof'],'account_available_at':account['available_at'],'past_observations':past,'cash':cash,'shares':q.tolist()}
+    identity['snapshot_sha256']=hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
+    return identity,u
+
+def allocation(mu,u):
+    mu=np.array(mu,dtype=float);assert len(mu)==30 and np.isfinite(mu).all()
+    chosen=sorted((i for i in range(30) if mu[i]>0),key=lambda i:(-mu[i],i))[:10]
+    base=np.zeros(30);base[chosen]=.1;proposal=np.minimum(.75*u+.25*base,.3)
+    if proposal.sum()>1:proposal/=proposal.sum()
+    benefit=float((proposal-u)@mu);estimated_cost=.001*float(abs(proposal-u).sum())
+    target=proposal if benefit>estimated_cost+.0002 else (np.minimum(u,.3) if (u>.3).any() else None)
+    return {'action':'TARGET' if target is not None else 'HOLD_SHARES','weights':None if target is None else target.tolist(),'estimated_benefit':benefit,'estimated_cost':estimated_cost,'margin':.0002}
+
+def main():
+    at=decision_time(datetime(2024,10,9,9,30,tzinfo=ET),1)
+    past={'bar_completed_at':'2024-10-08T16:00:00-04:00','available_at':'2024-10-08T16:00:00-04:00','close':[100.]*30}
+    future={'bar_completed_at':'2024-10-09T10:30:00-04:00','available_at':'2024-10-09T10:30:00-04:00','close':[90.]*30}
+    acct={'asof':'2024-10-08T16:00:00-04:00','available_at':'2024-10-08T16:01:00-04:00','cash':500000.,'shares':[100.]*30}
+    snap,u=freeze([past,future],acct,at);decision=allocation([.003]*30,u)
+    changed={**future,'close':[1e9]*30}
+    for rows in ([past],[past,changed]):
+        other,ou=freeze(rows,acct,at);assert other==snap and allocation([.003]*30,ou)==decision
+    assert at.strftime('%H:%M')=='09:09'
+    # Structural cash preflight: any nonnegative basket gain<=bound*exposure<fee*exposure.
+    bound=.0004943105701709069;assert bound<.001
+    print(json.dumps({'status':'PASS','scope':'pure as-of preprocessing+allocation contract; actual model end-to-end probe pending','future_delete_and_extreme_mutation_decision_invariant':True,'cycle27_structural_cash_preflight':True,'new_accounts':0,'fits':0,'model_calls':0}))
+if __name__=='__main__':main()
+
+FILE experiments/continuous_research_v2_20261003/daily_horizon.py SHA256 b89335c23ac1c228f00b023515f30b0c4b50bd52805a685daa82686ccd6ef098
+"""Different hypothesis: forecast actual daily holding returns, keep common hourly NAV scoring."""
+import json,time,hashlib,gc,os,sys
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import joblib
+from scipy.stats import spearmanr
+from replay import Replay,ROOT,EXP,NUMERIC,sha,dump
+from models import infer,input_hash,OLD
+from daily_portfolio import simulate_daily
+import research as work
+
+class DailyReplay(Replay):
+ def mapping(self,i,endpoint,context):
+  if isinstance(endpoint,tuple):
+   j,field=endpoint;assert field=='close';m=super().mapping(i,int(j),context);m['endpoint_field']='close';m['endpoint_time']=self.completions[j].isoformat();return m
+  return super().mapping(i,endpoint,context)
+ def target(self,i,endpoint):
+  if isinstance(endpoint,tuple):return self.values[endpoint[0],:,3]/self.values[i,:,0]-1
+  return super().target(i,endpoint)
+ def daily_block(self,info):
+  idx=[int(np.flatnonzero(self.days==d)[0]) for d in info['dates']];last=int(info['indices'][-1]);return {'dates':info['dates'],'indices':idx,'next_endpoints':idx[1:]+[(last,'close')],'rounds':len(idx),'early_close_dates':info['early_close_dates'],'valuation_indices':info['indices'],'same_hourly_evaluation_grid':True}
+
+def identity(model,revision,cfg):return {'model':model,'revision':revision,'context':140,'seed':cfg['seed'],'data_sha256':cfg['data_sha256'],'code':{x:sha(EXP/x) for x in ['replay.py','models.py','daily_horizon.py']},'task':'daily scheduled open to next scheduled open; final whole-day close','price_availability':'unconfirmed research clock','clock':{x:cfg[x] for x in ['research_timezone','assumed_bar_minutes','core_labels','early_close_dates','cutoff_before_open_minutes']}}
+class DailyChronos:
+ name='M1D';context=140
+ def __init__(self,cfg):
+  import torch
+  from chronos import Chronos2Pipeline
+  self.cfg=cfg;self.revision=cfg['public_checkpoints_pinned']['M1'];path=OLD/'cache/huggingface/models--autogluon--chronos-2-small/snapshots'/self.revision;self.device='mps' if torch.backends.mps.is_available() else 'cpu';expected=json.loads((OLD/'cache/M1_checkpoint.json').read_text())
+  for name,h in expected['files'].items():assert sha(path/name)==h
+  self.pipeline=Chronos2Pipeline.from_pretrained(str(path),device_map=self.device,torch_dtype=torch.float32);self.identity=identity(self.name,self.revision,cfg);self.identity.update({'channels':['open','close'],'quantile':.5,'cross_learning':False})
+  dump(EXP/'cache/M1D_provenance.json',{'identity':self.identity,'device':self.device,'source_weights':str(path),'weights_hashes_verified':True,'no_finetuning':True})
+ def predict(self,r,tasks):
+  import torch
+  arrays=[];maps=[]
+  for i,j in tasks:
+   _,_,h,reason=r.window(i,140);assert reason=='VALID';maps.append(r.mapping(i,j,140))
+   for ticker in range(30):arrays.append(torch.tensor(r.values[h,ticker][:,[0,3]].T.copy(),dtype=torch.float32))
+  pred=self.pipeline.predict(arrays,prediction_length=max(x['prediction_length'] for x in maps),context_length=140,batch_size=120,cross_learning=False);qi=list(self.pipeline.quantiles).index(.5);result=[]
+  for pos,m in enumerate(maps):
+   mu=[];ep=[]
+   for ticker in range(30):
+    a=pred[pos*30+ticker].detach().cpu().numpy();start=a[0,qi,m['current_open_forecast_offset']];end=a[1 if m['endpoint_field']=='close' else 0,qi,m['endpoint_forecast_offset']];assert start>0 and end>0 and np.isfinite(start) and np.isfinite(end);mu.append(float(end/start-1));ep.append([float(start),float(end)])
+   result.append((np.array(mu),ep))
+  return result
+class DailyTree:
+ name='M3D';context=140
+ def __init__(self,r):
+  from sklearn.compose import ColumnTransformer
+  from sklearn.preprocessing import OneHotEncoder
+  from sklearn.pipeline import Pipeline
+  from sklearn.ensemble import HistGradientBoostingRegressor
+  import sklearn
+  self.revision=f'sklearn-{sklearn.__version__}-daily_and_final_close-HistGB80-lr.05-leaves15-l2_10-minleaf100';self.identity=identity(self.name,self.revision,r.cfg);self.path=EXP/'cache/daily_tree.joblib';meta=self.path.with_suffix('.json')
+  if meta.exists():info=json.loads(meta.read_text());assert info['identity']==self.identity and sha(self.path)==info['checkpoint_sha256'];self.pipeline=joblib.load(self.path);return
+  begin=time.perf_counter();xs=[];ys=[];audit=[];days=[d for d in r.days_available if '2021-01-01'<=d<='2023-12-31']
+  for daypos,day in enumerate(days):
+   i=int(np.flatnonzero(r.days==day)[0]);last=int(np.flatnonzero(r.days==day)[-1]);endpoints=[(last,'close')]
+   if daypos+1<len(days):endpoints.append(int(np.flatnonzero(r.days==days[daypos+1])[0]))
+   for endpoint in endpoints:
+    m=r.mapping(i,endpoint,140);truth=r.target(i,endpoint)
+    if not m['input_valid'] or not np.isfinite(truth).all() or (r.values[i,:,0]<=0).any():continue
+    assert pd.Timestamp(m['endpoint_time']).year<=2023;xs.append(r.features(i,endpoint,140));ys.append(truth);audit.append(m)
+  x=pd.concat(xs,ignore_index=True);y=np.concatenate(ys);pre=ColumnTransformer([('numeric','passthrough',NUMERIC),('categorical',OneHotEncoder(categories=[r.symbols,[str(x) for x in range(1,8)],[str(x) for x in range(5)]],sparse_output=False,handle_unknown='error'),['ticker','round','weekday'])]);est=HistGradientBoostingRegressor(learning_rate=.05,max_iter=80,max_leaf_nodes=15,l2_regularization=10,min_samples_leaf=100,early_stopping=False,random_state=r.cfg['seed']);self.pipeline=Pipeline([('preprocessor',pre),('regressor',est)]);self.pipeline.fit(x,y);tmp=self.path.with_suffix('.partial');joblib.dump(self.pipeline,tmp);tmp.replace(self.path);pd.DataFrame(audit).to_csv(self.path.with_suffix('.samples.csv'),index=False);np.savez_compressed(self.path.with_suffix('.training.npz'),numeric=x[NUMERIC].to_numpy(),target=y)
+  dump(meta,{'identity':self.identity,'checkpoint_sha256':sha(self.path),'train_start':'2021','train_end':'2023-12-31','samples':len(y),'daily_tasks':len(audit),'target_tasks':['open_to_next_daily_open','open_to_same_day_final_close'],'fit_seconds':time.perf_counter()-begin,'iterations':80,'early_stopping':False,'parameters':est.get_params()})
+ def predict(self,r,tasks):return [(self.pipeline.predict(r.features(i,j,140)),None) for i,j in tasks]
+
+
+def verify_daily(r,out,cfg):
+ out=Path(out)
+ if (out/'completion.json').exists():
+  sealed=json.loads((out/'completion.json').read_text());assert all(sha(out/p)==h for p,h in sealed['artifact_hashes'].items());return
+ d=pd.read_csv(out/'decisions.csv',keep_default_na=False);tr=pd.read_csv(out/'trades.csv');marks=pd.read_csv(out/'nav.csv');pts=pd.read_csv(out/'valuation.csv');periods=pd.read_csv(out/'periods.csv');held=pd.read_csv(out/'forecast_hold_periods.csv');pred=pd.read_csv(out/'predictions.csv');frozen=json.loads((out/'run_config.json').read_text());s=json.loads((out/'summary.json').read_text());params=frozen['parameters'];model=frozen['model'];rows={pd.Timestamp(x['time']):x for x in d.to_dict('records')};fills={pd.Timestamp(t):g.to_dict('records') for t,g in tr.groupby('time')} if len(tr) else {};quote=np.zeros(30);cash=cfg['initial_cash'];q=np.zeros(30);maxerr=0.;pre=[];errs=[];ics=[]
+ # Independent raw arrays come from the existing independent raw Parquet reader, not Replay's array.
+ v=work.V.v;labels=work.V.labels;completions=work.V.completions
+ assert (pd.to_datetime(held.actual_holding_endpoint_time,utc=True)==pd.to_datetime(held.forecast_endpoint_time,utc=True)).all()
+ for event in marks.to_dict('records'):
+  i=int(event['index']);t=pd.Timestamp(event['time']);kind=event['kind'];px=v[i,:,3 if kind=='close' else 0];good=np.isfinite(px)&(px>0)
+  if kind!='open_after':quote[good]=px[good]
+  if kind in ['open_before','mark_only_open']:pre.append((t,cash+q@quote))
+  if kind=='open_before':
+   row=rows[t];assert t.strftime('%H:%M')=='09:30' and abs(cash-row['cash_before'])<1e-5 and abs(cash+q@quote-row['nav_before'])<1e-5;u=q*quote/row['nav_before'];assert np.allclose(u,json.loads(row['current_weights']),atol=1e-12)
+   if row['mu']!='null':
+    cache=json.loads((EXP/row['forecast_cache']).read_text());mu=np.array(json.loads(row['mu']));mapping=cache['mapping'];j=int(row['endpoint_index']);field=row['endpoint_field'];cut=t-pd.Timedelta(minutes=1);k=int(completions.searchsorted(cut,side='right'));h=np.arange(k-140,k)
+    expected_time=completions[j] if field=='close' else labels[j];assert pd.Timestamp(row['endpoint_time'])==expected_time and mapping['first_forecast_index']==k and k+mapping['current_open_forecast_offset']==i and k+mapping['endpoint_forecast_offset']==j
+    assert mapping['prediction_length']==j-k+1 and mapping['last_input_completion']==completions[h[-1]].isoformat() and completions[h[-1]]<=cut
+    assert cache['input_sha256']==hashlib.sha256(v[h].tobytes()+labels[h].asi8.tobytes()).hexdigest() and np.array_equal(mu,cache['prediction_return'])
+    truth=v[j,:,3 if field=='close' else 0]/v[i,:,0]-1;g=pred[pred.time==row['time']].set_index('ticker').reindex(cfg['symbols']);assert np.allclose(g.predicted_return,mu,atol=1e-14) and np.allclose(g.realized_return,truth,atol=1e-14)
+    if model=='M1D':a=np.array(cache['forecast_endpoints'],np.float32);assert (a>0).all() and np.allclose(a[:,1]/a[:,0]-1,mu,atol=1e-14)
+    chosen=sorted([a for a in range(30) if mu[a]>0],key=lambda a:(-mu[a],cfg['symbols'][a]))[:params['top_k']];target=np.zeros(30);target[chosen]=params['stock_budget']/params['top_k'];proposal=np.minimum((1-params['allocation_rate'])*u+params['allocation_rate']*target,params['target_cap']);
+    if proposal.sum()>1:proposal/=proposal.sum()
+    imp=float((proposal-u)@mu);feeapprox=params['gate_fee_rate']*abs(proposal-u).sum();expected=proposal if imp>feeapprox+params['cost_margin'] else (np.minimum(u,params['target_cap']) if (u>params['target_cap']).any() else None)
+    assert np.allclose(proposal,json.loads(row['proposed_target']),atol=1e-12) and abs(imp-float(row['predicted_improvement']))<1e-12
+    if expected is None:assert row['executed_target']=='null'
+    else:assert np.allclose(expected,json.loads(row['executed_target']),atol=1e-12)
+    errs.extend(abs(mu-truth));ics.append(float(spearmanr(mu,truth).statistic) if np.ptp(mu)>0 and np.ptp(truth)>0 else np.nan)
+  elif kind=='open_after':
+   row=rows[t];signed=fee=gross=0.
+   for fill in fills.get(t,[]):
+    a=cfg['symbols'].index(fill['ticker']);assert abs(fill['price']-px[a])<1e-10 and abs(q[a]-fill['shares_before'])<1e-8 and abs(fill['delta_shares']*px[a]-fill['signed_notional'])<1e-6 and abs(params['fee_rate']*fill['gross_notional']-fill['fee'])<1e-8;q[a]+=fill['delta_shares'];signed+=fill['signed_notional'];fee+=fill['fee'];gross+=fill['gross_notional']
+   cash-=signed+fee;assert abs(cash-row['cash_after'])<1e-5 and np.allclose(q,json.loads(row['shares_after']),atol=1e-8) and abs(fee-row['fee'])<1e-7 and abs(gross-row['gross_notional'])<1e-5
+   if row['executed_target']=='null':assert not fills.get(t,[]) and np.array_equal(np.array(json.loads(row['shares_before'])),np.array(json.loads(row['shares_after'])))
+   else:assert np.allclose(q*px/(cash+q@quote),json.loads(row['executed_target']),atol=1e-12)
+  value=cash+q@quote;maxerr=max(maxerr,abs(value-event['nav']));assert maxerr<1e-5 and cash>=-1e-5 and (q>=-1e-9).all()
+ daily=marks[marks.daily_close];assert len(daily)==15 and set(pd.to_datetime(daily.raw_label,utc=True).dt.tz_convert(cfg['research_timezone']).dt.strftime('%Y-%m-%d'))==set(frozen['block']['dates'])
+ assert len(periods)==len(pre)==len(frozen['block']['valuation_indices']) and len(held)==len(d)==15
+ prevalues=np.array([x[1] for x in pre]);ends=np.r_[prevalues[1:],pts.nav.iloc[-1]];assert np.allclose(periods.nav_before,prevalues,atol=1e-8) and np.allclose(periods.nav_after_period,ends,atol=1e-8)
+ assert np.allclose(held.nav_before,d.nav_before,atol=1e-8) and np.allclose(held.nav_after_holding,np.r_[d.nav_before.to_numpy()[1:],pts.nav.iloc[-1]],atol=1e-8)
+ returns=ends/prevalues-1;sd=returns.std(ddof=1);metric={'net_cumulative_return':float(ends[-1]/cfg['initial_cash']-1),'sharpe_ratio':float(42*returns.mean()/sd) if sd>0 else 0.,'maximum_drawdown':float((1-pts.nav/pts.nav.cummax()).max()),'average_turnover':float((periods.gross_notional/prevalues).mean())};assert max(abs(s[m]-x) for m,x in metric.items())<1e-8
+ assert abs(tr.fee.sum()-s['total_transaction_cost'])<1e-5 and abs(np.mean(errs)-s['prediction_mae'])<1e-12 and int(np.isfinite(ics).sum())==s['valid_ic_rounds']
+ sys.path.insert(0,str(ROOT/'vendor/starter-kit'));from kit import evaluation
+ kit=evaluation.evaluate({'periods':[{'nav_before':str(float(b)),'nav_after_period':str(float(z)),'traded_notional':str(float(n))} for b,z,n in zip(periods.nav_before,periods.nav_after_period,periods.gross_notional)],'valuation_points':[str(float(x)) for x in pts.nav]});names={'net_cumulative_return':'cumulative_return','sharpe_ratio':'sharpe_ratio','maximum_drawdown':'maximum_drawdown','average_turnover':'turnover'}
+ for m,key in names.items():assert abs(metric[m]-float(kit['metrics'][key]))<1e-8
+ dump(out/'validation.json',{'status':'PASS','max_nav_error_usd':maxerr,'daily_forecast_label_actual_holding_endpoints_match':True,'hourly_metric_grid_identical_to_references':True,'daily_close_all15days_included':True,'prediction_values_verified':len(pred),'decision_rounds':15,'evaluation_rounds':len(periods),'raw_ledger_and_constraints':True,'no_next_hour_forecast_mislabeled_daily':True,'independent_metric_and_kit_formula_pass':True,'actual_availability_verified':False});dump(out/'completion.json',{'status':'COMPLETED_VALIDATED','artifact_hashes':{p.name:sha(p) for p in out.iterdir() if p.is_file() and p.name!='completion.json' and not p.name.endswith('.partial')}})
+
+
+def run_daily(cycle,blocks,variants,selection_phase='development'):
+ d=work.register(cycle,'Forecast the actual daily holding horizon rather than suppress hourly trades with a next-hour signal; fixed common hourly evaluation preserves comparable Sharpe/MDD/turnover',variants,blocks,budget=3600,expected=120,changed=['scheduled rebalance first open only','new actual daily forecast/label endpoints','direct daily-return tree trained only2021~2023','all hourly NAV scoring grid remains fixed'],selection=work.C['independent_evaluation_gate'] if selection_phase!='development' else None)
+ rows=[];refs=[]
+ if selection_phase=='development':refs=work.baseline_rows(blocks)
+ else:
+  tasks=[(i,j) for x in blocks.values() for i,j in zip(x['indices'],x['next_endpoints'])]
+  for name in ['B0','B1','M1']:
+   cfg={**work.C,'candidate_id':name}
+   if name=='M1':model=work.load_model('M1');pred=work.model_predictions(model,tasks)
+   else:pred={}
+   for b,info in blocks.items():out=work.register_run(d,name,cfg,b,info,pred);refs.append(work.read_summary(out))
+   if name=='M1':work.release(model)
+ models={};daily_blocks={b:work.R.daily_block(x) for b,x in blocks.items()};alltasks=[(i,j) for x in daily_blocks.values() for i,j in zip(x['indices'],x['next_endpoints'])]
+ for name,var in variants.items():
+  modelname=var['model']
+  # Forecast cache shared across allocation policies; models loaded one at a time.
+  model=DailyChronos(work.C) if modelname=='M1D' else DailyTree(work.R);pred=infer(model,work.R,alltasks,progress_callback=lambda x:work.state(phase='daily_horizon_inference',progress=x),budget_seconds=1800)
+  cr=[];cfg={**work.C,**var,'candidate_id':name}
+  for b,info in daily_blocks.items():
+   out=d/'runs'/f'{name}_{b}';simulate_daily(work.R,modelname,pred,info,{**cfg,'block_id':b},out);verify_daily(work.R,out,cfg);cr.append(work.read_summary(out))
+  rows+=cr;model=None;gc.collect()
+ assessment=[];rankrows=[]
+ for name in variants:a,rr=work.assess_variant([x for x in rows if x['candidate']==name],name,refs,blocks);assessment.append(a);rankrows+=rr
+ pd.DataFrame(rankrows).to_csv(d/'fixed_quartet_ranks.csv',index=False);passed=[a for a in assessment if a['passed']];best=min(passed,key=lambda a:(a['mean_rank'],-a['mean_net_return'],a['worst_mdd'],a['candidate'])) if passed else None
+ result={'assessments':assessment,'selected':best['candidate'] if best else None,'config':variants[best['candidate']] if best else None,'passed_development_gate':bool(best),'status':'PASS' if best else 'FAIL','phase':selection_phase,'daily_forecast_horizon':'next scheduled daily open / final day close','metric_grid':'full original retained hourly opens and daily closes','no_heldout_tuning':selection_phase!='development'};dump(d/'selection.json',result)
+ work.close_cycle(d,refs+rows,result,'fresh frozen confirmation and2025 if eligible; otherwise a different hypothesis');return result
+
+
+def main():
+ work.C=json.loads((EXP/'base_config.json').read_text());work.R=DailyReplay(work.C);work.V=work.Independent(work.C)
+ import torch;torch.set_num_threads(min(4,os.cpu_count() or 1))
+ variants={'M1_daily_top10':{'model':'M1D','window':140,'cost_margin':.0002,'allocation_rate':1.,'top_k':10},'M1_daily_partial_top10':{'model':'M1D','window':140,'cost_margin':.0002,'allocation_rate':.25,'top_k':10},'M3_daily_top10':{'model':'M3D','window':140,'cost_margin':.0002,'allocation_rate':1.,'top_k':10},'M3_daily_partial_top10':{'model':'M3D','window':140,'cost_margin':.0002,'allocation_rate':.25,'top_k':10}}
+ work.state(status='IN_PROGRESS',phase='different_daily_holding_task',current_cycle='10_daily_horizon',next_immediate_step='registered daily-horizon models and policies, with common hourly metric grid; development only')
+ d=EXP/'cycles/10_daily_horizon'
+ if (d/'completion.json').exists():selected=json.loads((d/'selection.json').read_text())
+ else:selected=run_daily('10_daily_horizon',work.C['development_blocks'],variants)
+ if not selected['passed_development_gate']:work.state(phase='daily_hypothesis_failed_development',next_immediate_step='choose further training/calibration task hypothesis; preserve all daily results');return
+ reservation=json.loads((EXP/'assessment_reservation_round2.json').read_text());freeze={'selected':selected,'confirmation':reservation['confirmation'],'2025':reservation['2025'],'frozen_before_any_round2_assessment_values_or_inference':True,'prior_assessment_windows_not_retuned':True};dump(EXP/'daily_frozen_selection.json',freeze)
+ frozen={'FROZEN_'+selected['selected']:selected['config']}
+ if (EXP/'cycles/11_daily_confirmation/completion.json').exists():conf=json.loads((EXP/'cycles/11_daily_confirmation/selection.json').read_text())
+ else:conf=run_daily('11_daily_confirmation',reservation['confirmation'],frozen,'confirmation')
+ if conf['status']!='PASS':work.state(phase='daily_failed_confirmation_continue',next_immediate_step='different development hypothesis, do not tune round2 confirmation');return
+ if (EXP/'cycles/12_daily_frozen2025/completion.json').exists():test=json.loads((EXP/'cycles/12_daily_frozen2025/selection.json').read_text())
+ else:test=run_daily('12_daily_frozen2025',reservation['2025'],frozen,'2025')
+ if test['status']=='PASS':work.state(status='GOAL_MET_PENDING_DELIVERY',phase='daily_frozen_passed_confirmation_and2025',selected_development_candidate=selected,next_immediate_step='final independent validation, source/causality/environment preservation and executable final-agent artifacts')
+ else:work.state(phase='daily_failed_fresh2025_continue',next_immediate_step='different development hypothesis; do not tune fresh2025')
+if __name__=='__main__':main()
+
+FILE experiments/research_v5_20261004/chronos_diagnostic_v4.py SHA256 24635d69a08cf35ab7a06be1bde9d4044168d2834b045118ff1572d13e6a6667
+"""Preregistered one-origin Chronos comparison, no training or account backtests."""
+import copy, hashlib, json, os, signal, sys, time
+from pathlib import Path
+import numpy as np
+import pandas as pd
+from scipy.stats import spearmanr
+ROOT=Path(__file__).resolve().parent
+PROJECT=ROOT.parents[1]
+LEGACY=PROJECT/'experiments/continuous_research_v4_20261003'
+sys.path.insert(0,str(LEGACY))
+# Verify pinned project and installed dependencies before importing scientific code.
+REG_PATH=ROOT/'immutable_preregistrations/001_chronos_cross_origin_diagnostic_v4.json'
+if REG_PATH.exists():
+ _reg=json.loads(REG_PATH.read_text())
+ import importlib.metadata
+ for _package,_version in _reg['package_versions'].items():
+  assert importlib.metadata.version(_package)==_version,_package
+ for _name,_hash in _reg['dependencies'].items():
+  assert hashlib.sha256((PROJECT/_name).read_bytes()).hexdigest()==_hash,_name
+from corrected_comparison import DailyReplay
+from clock_contract import allocation
+sys.path.insert(0,str(ROOT))
+from v5_guard_v4 import Budget,save,sha
+CYCLE='001_chronos_cross_origin_diagnostic_v4'
+
+def digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True,allow_nan=False).encode()).hexdigest()
+def tasks_for(r,start,end):
+ days=[d for d in r.days_available if start<=d<=end]
+ result=[];excluded=[]
+ for p,day in enumerate(days):
+  i=int(np.flatnonzero(r.days==day)[0]);j=int(np.flatnonzero(r.days==days[p+1])[0]) if p+1<len(days) else (int(np.flatnonzero(r.days==day)[-1]),'close')
+  _,_,_,reason=r.window(i,140)
+  if reason!='VALID':excluded.append({'date':day,'reason':reason});continue
+  truth=r.target(i,j)
+  if not np.isfinite(truth).all():excluded.append({'date':day,'reason':'label missing, diagnostic unavailable; date retained in audit'});continue
+  result.append((i,j))
+ return result,excluded
+
+class Adapter:
+ def __init__(self,path,reg,budget,out):
+  import torch
+  from chronos import Chronos2Pipeline
+  torch.set_num_threads(4)
+  self.torch=torch;self.reg=reg;self.budget=budget;self.out=out
+  self.pipeline=Chronos2Pipeline.from_pretrained(str(path),device_map='cpu',torch_dtype=torch.float32)
+  self.qi=list(self.pipeline.quantiles).index(.5)
+  self.latencies=[]
+ def predict(self,r,i,j,cross,key,allow_cache=True):
+  cut,_,h,reason=r.window(i,140);assert reason=='VALID'
+  mapping=r.mapping(i,j,140)
+  inputs=np.stack([r.values[h,t][:,[0,3]].T.copy() for t in range(30)])
+  assert inputs.shape==(30,2,140) and np.isfinite(inputs).all() and (inputs>0).all()
+  assert len(set(r.symbols))==30 and (r.completions[h]<=cut).all()
+  identity={'revision':self.reg['revision'],'checkpoint_manifest_sha256':self.reg['checkpoint_manifest_sha256'],
+    'installed_pipeline_sha256':self.reg['installed_pipeline_sha256'],'driver_sha256':self.reg['driver_sha256'],
+    'input_sha256':hashlib.sha256(inputs.tobytes()+r.labels[h].asi8.tobytes()).hexdigest(),
+    'ticker_order':r.symbols,'cutoff':cut.isoformat(),'mapping':mapping,
+    'context':140,'channels':['open','close'],'cross_learning':cross,'batch_size':100,
+    'dtype':'float32','device':'cpu','seed':20261004,'transform':'raw_price_no_adjustment_inference',
+    'output_meaning':'ratio_of_marginal_price_medians_minus1_center_proxy_not_expected_return',
+    'availability':'research_modeled_completion_not_provider_confirmed'}
+  ck=digest(identity);p=self.out/'cache'/f'{ck}.json'
+  if allow_cache and p.exists():
+   old=json.loads(p.read_text());assert old['identity']==identity
+   assert old['payload_sha256']==digest(old['payload']);return old['payload']
+  reservation=self.budget.reserve('forecast_origin',key)
+  started=time.monotonic()
+  try:
+   self.torch.manual_seed(20261004)
+   arrays=[self.torch.tensor(a,dtype=self.torch.float32) for a in inputs]
+   with self.torch.inference_mode():
+    result=self.pipeline.predict(arrays,prediction_length=mapping['prediction_length'],context_length=140,batch_size=100,cross_learning=cross)
+   assert len(result)==30
+   endpoints=[];shape=[];raw=[]
+   for a in result:
+    a=a.detach().cpu().numpy();shape.append(list(a.shape));raw.append(a)
+    assert a.shape[0]==2 and a.shape[2]==mapping['prediction_length'] and np.isfinite(a).all()
+    s=float(a[0,self.qi,mapping['current_open_forecast_offset']])
+    e=float(a[1 if mapping['endpoint_field']=='close' else 0,self.qi,mapping['endpoint_forecast_offset']])
+    assert min(s,e)>0;endpoints.append([s,e])
+   raw=np.stack(raw);raw_hash=hashlib.sha256(raw.tobytes()).hexdigest()
+   ep=np.array(endpoints);payload={'prediction_return':(ep[:,1]/ep[:,0]-1).tolist(),
+    'predicted_entry_endpoint':endpoints,'mapping':mapping,'input_sha256':identity['input_sha256'],
+    'ticker_order':r.symbols,'shape':shape,'cache_key':ck,'identity':identity,'raw_output_sha256':raw_hash,
+    'center_return':(ep[:,1]/ep[:,0]-1).tolist(),'calibrated_expected_return':None,
+    'quality':['finite_positive_price_endpoints','availability_assumed','not_calibrated','no_joint_returns'],
+    'model_hash':self.reg['checkpoint_manifest_sha256'],
+    'config_hash':digest({'cross':cross,'batch':100,'context':140,'seed':20261004,'device':'cpu','dtype':'float32'}),
+    'train_cutoff':'pretraining_unknown_no_localfit'}
+   sec=time.monotonic()-started;self.latencies.append(sec)
+   evidence={'identity':identity,'payload':payload,'payload_sha256':digest(payload),
+    'latency_seconds':sec,'internal_forward_batches':1,'budget_reservation':reservation}
+   if not p.exists():
+    np.savez_compressed(self.out/'raw'/f'{ck}.npz',quantile_prices=raw)
+    save(p,evidence)
+   else:save(self.out/'probes'/f'{key}.json',evidence)
+   self.budget.finish(reservation);return payload
+  except Exception:
+   self.budget.finish(reservation,'FAILED');raise
+
+def main():
+ out=ROOT/'cycles'/CYCLE
+ reg=json.loads((ROOT/'immutable_preregistrations'/f'{CYCLE}.json').read_text())
+ assert sha(Path(__file__))==reg['driver_sha256'] and sha(ROOT/'v5_guard_v4.py')==reg['guard_sha256']
+ assert sha(PROJECT/reg['checkpoint_manifest'])==reg['checkpoint_manifest_sha256']
+ assert sha(PROJECT/'.venv-model-comparison/lib/python3.11/site-packages/chronos/chronos2/pipeline.py')==reg['installed_pipeline_sha256']
+ review=json.loads((ROOT/'reviews'/f'{CYCLE}.json').read_text())
+ assert review['approved'] is True and review['driver_sha256']==reg['driver_sha256'] and review['registration_sha256']==sha(ROOT/'immutable_preregistrations'/f'{CYCLE}.json')
+ if out.exists():raise RuntimeError('cycle already exists; inspect spent ledger and exact cache, no blind replay')
+ out.mkdir(parents=True);(out/'cache').mkdir();(out/'probes').mkdir();(out/'raw').mkdir()
+ g=Budget(CYCLE,reg['limits']);signal.signal(signal.SIGALRM,lambda a,b:(_ for _ in ()).throw(TimeoutError('cycle cap')));signal.alarm(reg['limits']['science_seconds'])
+ with g.compute():
+  cfg=json.loads((PROJECT/'experiments/continuous_research_v2_20261003/base_config.json').read_text());cfg['cutoff_before_open_minutes']=21
+  assert sha(PROJECT/cfg['data_relative'])==cfg['data_sha256']==reg['data_sha256']
+  r=DailyReplay(cfg);tasks,excluded=tasks_for(r,'2023-07-01','2023-12-31')
+  save(out/'origin_audit.json',{'valid_origins':len(tasks),'exclusions':excluded,
+   'tasks':[{'origin':r.labels[i].isoformat(),'mapping':r.mapping(i,j,140)} for i,j in tasks]})
+  manifest=json.loads((PROJECT/reg['checkpoint_manifest']).read_text())
+  path=PROJECT/reg['checkpoint_path'];assert all(sha(path/n)==h for n,h in manifest['files'].items())
+  model=Adapter(path,reg,g,out)
+  # Build append fixture from the full raw dataframe then use the real Replay constructor.
+  # This is synthetic future test data, never claimed to be a live2026 feed.
+  import pyarrow.parquet as pq
+  frame=pq.ParquetFile(PROJECT/cfg['data_relative']).read(use_threads=False).to_pandas(use_threads=False)
+  extra=frame.groupby('ticker',sort=False).tail(1).copy()
+  extra['trading_date']=pd.Timestamp('2026-01-05')
+  extra['timestamp_et']=pd.Timestamp('2026-01-05 09:30')
+  frame=pd.concat([frame,extra],ignore_index=True)
+  fixture=out/'synthetic_future_append.parquet';frame.to_parquet(fixture,index=False)
+  append_cfg={**cfg,'data_relative':str(fixture.relative_to(PROJECT))}
+  rebuilt=DailyReplay(append_cfg)
+  assert len(rebuilt.days_available)>len(r.days_available) and rebuilt.days_available[-1]=='2026-01-05'
+  picked=[tasks[0],tasks[len(tasks)//2],tasks[-1]];probes=[]
+  for cross in [False,True]:
+   for pos,(i,j) in enumerate(picked):
+    base=model.predict(r,i,j,cross,f'preflight_{cross}_{pos}')
+    cut,k,_,_=r.window(i,140)
+    for mode in ['extreme','nan','append']:
+     changed=copy.copy(r);changed.values=r.values.copy()
+     if mode=='append':
+      changed=rebuilt
+     else:changed.values[k:]=1e9 if mode=='extreme' else np.nan
+     other=model.predict(changed,i,j,cross,f'probe_{cross}_{pos}_{mode}',allow_cache=False)
+     assert base==other
+     assert allocation(base['prediction_return'],np.zeros(30))==allocation(other['prediction_return'],np.zeros(30))
+     probes.append({'cross':cross,'origin':r.labels[i].isoformat(),'mutation':mode,'status':'PASS'})
+   # Permutation tolerance checks alignment; cache input ticker order changes explicitly.
+   i,j=picked[0];base=model.predict(r,i,j,cross,f'cached_for_permutation_{cross}')
+   perm=np.arange(29,-1,-1);changed=copy.copy(r);changed.symbols=[r.symbols[p] for p in perm];changed.values=r.values[:,perm,:].copy()
+   other=model.predict(changed,i,j,cross,f'permutation_{cross}',allow_cache=False)
+   assert np.allclose(np.array(other['prediction_return'])[perm],base['prediction_return'],atol=1e-5,rtol=1e-4)
+  latency_pass=bool(np.quantile(model.latencies,.95)<=120)
+  save(out/'preflight.json',{'status':'PASS' if latency_pass else 'FAIL','probes':probes,'ticker_permutation_tolerance':{'atol':1e-5,'rtol':1e-4},
+   'scope':'fresh real model, pure allocator; no account engine','device':'cpu','joint_return_samples':False,
+   'preflight_latency_p95':float(np.quantile(model.latencies,.95))})
+  if not latency_pass:raise RuntimeError('operational latency preflight failed; one reviewed device correction permitted')
+  rows=[]
+  for cross in [False,True]:
+   for pos,(i,j) in enumerate(tasks):
+    g.time();p=model.predict(r,i,j,cross,f'diagnostic_{cross}_{pos}');mu=np.array(p['prediction_return']);truth=r.target(i,j)
+    order=sorted(range(30),key=lambda t:(-mu[t],r.symbols[t]))[:10]
+    ic=float(spearmanr(mu,truth).statistic) if np.ptp(mu)>0 and np.ptp(truth)>0 else None
+    rows.append({'cross_learning':cross,'origin':r.labels[i].isoformat(),'date':r.days[i],
+      'endpoint':p['mapping']['endpoint_time'],'endpoint_kind':'final_close' if isinstance(j,tuple) else 'next_open',
+      'rank_ic':ic,'selected_minus_ew':float(truth[order].mean()-truth.mean()),
+      'bias':float((mu-truth).mean()),'mae':float(abs(mu-truth).mean()),'cache_key':p['cache_key']})
+  df=pd.DataFrame(rows);df.to_csv(out/'raw_diagnostics.csv',index=False);agg=[]
+  for cross,part in df.groupby('cross_learning'):
+   final=part[part.endpoint_kind=='final_close'];part=part[part.endpoint_kind=='next_open']
+   ic=float(part.rank_ic.mean());selection=float(part.selected_minus_ew.mean())
+   bootstrap=[];rng=np.random.default_rng(20261004);vals=part[['rank_ic','selected_minus_ew']].to_numpy()
+   for _ in range(2000):bootstrap.append(np.nanmean(vals[rng.integers(0,len(vals),len(vals))],axis=0))
+   intervals=np.quantile(bootstrap,[.025,.975],axis=0).tolist()
+   agg.append({'cross_learning':bool(cross),'mean_rank_ic':ic,'mean_selected_minus_ew':selection,
+    'mean_bias':float(part.bias.mean()),'mean_mae':float(part.mae.mean()),'bootstrap_day_ci95':intervals,
+    'positive_alpha_screen':ic>0 and selection>0,'next_open_origins':len(part),
+    'final_close_separate':final[['origin','rank_ic','selected_minus_ew','bias','mae']].to_dict('records')})
+  base,joint=agg;passes=joint['positive_alpha_screen'] and (joint['mean_rank_ic']>base['mean_rank_ic'] or joint['mean_selected_minus_ew']>base['mean_selected_minus_ew'])
+  save(out/'screen.json',{'summaries':agg,'cross_learning_candidate_pass':passes,
+    'risk_only_screen':'not registered in this alpha comparison',
+    'next':'full2024 diagnostic and costinclusive model comparison ifpass; else switch family',
+    'pretraining_overlap':'unknown, development evidence only','latency_p95_seconds':float(np.quantile(model.latencies,.95))})
+  save(out/'completion.json',{'status':'COMPLETED_VALIDATED_DIAGNOSTIC_ONLY','new_fits':0,'new_accounts':0,
+   'scientific_gate_pending_post_review':True,'files':{str(p.relative_to(out)):sha(p) for p in out.rglob('*') if p.is_file()}})
+ signal.alarm(0)
+ print(json.dumps({'cycle':CYCLE,'stage':'diagnostic_only','candidate_pass':passes,'new_accounts':0,'new_fits':0}))
+if __name__=='__main__':
+ try:main()
+ except BaseException as error:
+  out=ROOT/'cycles'/CYCLE
+  if out.exists():save(out/'failure.json',{'status':'FAILED_NOT_VALIDATED','exception_type':type(error).__name__,
+   'reason':str(error),'completed_cache_preserved':True,'no_automatic_replay':True})
+  raise
+
+CURRENT_COUNTS {"account": 19, "fit": 1, "forecast_origin": 1527, "trading_llm": 0, "science_seconds": 430.9407544560672}

@@ -1,0 +1,16 @@
+# Local environment and private runtime files
+.venv/
+.env
+.env.*
+!.env.example
+.icaif/
+private/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.DS_Store
+# Keep raw data and generated files out of source control
+*.parquet
+output/
+outputs/
+logs/

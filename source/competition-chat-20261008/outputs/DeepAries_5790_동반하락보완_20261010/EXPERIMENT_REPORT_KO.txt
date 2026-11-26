@@ -1,0 +1,446 @@
+5.790% 후보 보존 및 NVDA·LLY 동반 하락 보완 실험
+판정: TARGET_NOT_ACHIEVED — 목표 미달을 개선 완료로 기록하지 않음.
+신규 설정 93개 + 기준 3개, 4개 기간별 비교 384개. 실패 설정 0개. 모든 기간 목표 통과 0개.
+
+1. 고정 목표
+수익률 >= 5.789768548%; 최대낙폭 <= 1.304000%; 회전율 <= 0.923344559%; Sharpe >= 7.927195950.
+1.304%는 그대로 0.01304로 비교. 기존 기준의 실제 낙폭은 1.304187873%로 표시값과 미세하게 다름.
+회전율은 kit의 기간별 거래대금/NAV 평균; 누적 거래대금 비율과 구분. 나머지 3개 기간은 기존 본대회 기준보다 모든 지표가 나빠지지 않아야 함.
+
+2. 주요 결과 (동일 15일·가격·비용)
+runtime_baseline: 수익률 4.995951031%, 최대낙폭 1.304187873%, 회전율 0.928095070%, Sharpe 6.651483511, 평균 주식비중 82.442799%
+runtime_reference5680: 수익률 5.680364201%, 최대낙폭 1.678139278%, 회전율 0.923344559%, Sharpe 7.748600897, 평균 주식비중 80.019333%
+runtime_tail100_sector0: 수익률 5.789768548%, 최대낙폭 1.577395086%, 회전율 0.925388701%, Sharpe 7.927195950, 평균 주식비중 80.299032%
+runtime_intraday_joint_correlation_25: 수익률 5.790175979%, 최대낙폭 1.577395086%, 회전율 0.924253261%, Sharpe 7.924005042, 평균 주식비중 80.299025%
+runtime_graph_blend25_complete_consensus: 수익률 4.618403815%, 최대낙폭 1.099769549%, 회전율 0.801052850%, Sharpe 9.024967301, 평균 주식비중 62.261331%
+수익률을 유지한 최상위 신규 후보도 낙폭·회전율·Sharpe 목표를 놓침. 낙폭과 회전율을 만족한 후보는 수익률을 유지하지 못해 채택하지 않음.
+
+3. 거래별 원인
+5.790% 기준의 최대낙폭: 2026-09-22T15:30:00+00:00 NAV 1022808.233782 -> 2026-09-24T13:30:00+00:00 NAV 1006674.506964.
+NVDA 손익 -9047.745330 USD; LLY -5973.774496; MSFT -803.389158; 비용 308.817835.
+두 종목 손실만 15021.519825 USD. 해당 고점의 1.304% 손실 한도 13337.419369 USD를 이미 초과. MSFT 진입만 없애서는 목표 달성이 보장되지 않음.
+기존 5.680% 대비 5.790% 개선은 MSFT 진입이 1시간 빨라져 해당 구간 손실이 줄어든 효과가 큼. NVDA·LLY의 공동 손실은 해결되지 않았음. 귀속 합계는 매 구간 수량×가격변동−비용으로 NAV 변동과 1e-6 USD 이내 일치.
+
+4. 새로 학습한 모델
+공동 하락 LightGBM 3개: 전 종목 상삼각 465쌍, 평균/차이·과거 상관·동시 음수 빈도·업종 등 137개 입력. 1일/당일 여러 관측점/다음 3세션 동시 하락의 최댓값 목표. 예측 공동 손실의 2차 모멘트를 PSD 행렬로 변환. 종목명 예외 없음.
+종목 ID를 업종 ID로 대체한 LightGBM 수익 모델 3개: 1/5/20세션 실제 같은 시각 상대 로그수익 목표, 입력 66개. 20일 모델은 2024 RankIC가 음수여서 운용 후보에 연결하지 않음.
+공유 cross-asset attention: 65개 숫자 입력 + 4차원 업종 embedding, width32·4 heads·2 blocks, 종목 ID 없음, 1/5세션 상대 수익 공동 예측. AdamW lr0.0005, weight decay0.01, dropout0.1, 2 seeds, 8/16 epochs를 2024로 선택(16 선택). 기본 DeepAries 신경망은 보존하고 새 전문가를 앙상블함. PPO 재학습이나 원 논문 전체 재현이라고 표현하지 않음.
+각 모델: 2021–2023 학습, 2024 설정/보정 선택, 2021–2024 재학습으로 2025 회고 평가, 고정 사양으로 2021–2025 최종 재학습. 2026 수익을 gradient label로 쓰지 않음. 학습 데이터의 과거 공급 봉 시각/가격 정렬과 주최 실체결 피드 동일성은 남은 한계.
+attention 2024 RankIC 1일/5일: [0.0253955628590482, 0.03303596723387619]; 2025 회고 RankIC: [0.004175610064142501, -0.014600503834182819]. 2025 결과가 약해 실전 예측력 개선을 입증한 것으로 보지 않음.
+
+5. agent 변경 및 검증
+개별 꼬리 위험 + 공동 손실 예측을 공분산에 섞기; 예측 손실 norm 직접 제한; 일반/첫 투자만 다기간 계획; 원 제안 투자금 100/90% 유지 제약; 실제 완료된 과거 체결만 누적 회전율 예산에 기록; 새로 겹치는 포지션에 관측된 30분 흐름 확인; 당일 완전한 관측만 받는 별도 조건.
+별도 risk_override 4개는 현재 예측 위험이 이미 한도를 넘으면 기대 효용이 비용 후 음수여도 실현 가능한 배분으로 이동하도록 시험함. 원 투자금 90/100% 유지와 회전율 조건은 동시에 확인. 예측 손실 norm은 실제 최대낙폭 보장이 아님. 매수 진입 확인 규칙은 이미 보유한 종목을 자동 청산하는 규칙도 아님. 위험/투자금/비용/잔여 회전율 조건이 충돌하면 HOLD로 기록하며, 이 결과의 실제 성과가 목표를 통과하는지는 별도로 판정.
+공동 위험 입력이 없을 때 활성화한 손실 제한을 무시하고 새 거래하는 경로를 수정. 수치 최적화 오류도 수정하고 이전 실패 결과는 archived_* 폴더에 보존, 수정한 설정을 재평가함.
+회전율 예산은 예정 105개 라운드×기존 5.680% 후보의 평균 회전율×0.99. 짧은 재생에도 동일 예산. 현재 입력 가격과 체결가 차이를 위한 2% 여유는 절대 보장이 아니므로 실제 체결 회전율로 목표 판정.
+체크포인트: 모델/코드 해시·설정·최초 판단 상태·캐시된 과거 예측·과거 체결 원장 저장. 동일 영수증 재수신은 중복 합산 안 함; 충돌/미래 영수증·해시 오류·누적 값 변조는 거절. 복원 후 다음 판단 일치 확인.
+검증 결과는 VERIFICATION.json. 비교지표 독립 재계산, 공통 일정, 잔고/수량/비용 검산, 랜덤 배분/희소·불안정 행렬, 435개 종목쌍의 동반 하락 입력 시험, permutation-equivariance, 미래/계좌 필드 무시, 과거 입력 마감 검사 통과.
+
+6. 가격·기간 및 한계
+15일 2026-09-17~10-07, GS9/22 13:30 ET 체결가 1개 결측 때문에 같은 한 라운드를 모든 후보에서 취소. 104개 기간. 같은 30종목+현금, 매수/매도 각각0.1% 실제 거래대금 비용, 실제 보유량 기반 post-fee 수량 산출.
+11일 냉시작(새 현금), 동일 11일 이월 계좌, Oct8–9 공식 체결가 14라운드 재생을 함께 비교. Oct8r2 입력은 없어 전 후보 HOLD. 사후 재구성된 validation 분봉의 원래 수신/배포 시각과 가격 버전은 검증 안 됨. 일봉 종가는 Twelve Data이며 모든 주최 경매 종가와의 동일성 미확인.
+2026 자료는 이전에도 여러 설정 선택에 사용됨. 이번 비교는 반복 사용한 회고적 개발 성과이며 새로운 미관측 검증이나 본대회 수익 보장이 아님.
+이번 새 LLM 호출0·공식 제출0. 새 모델/agent의 수익 기여를 LLM 효과로 표현하지 않음.
+
+7. 보존·운영 상태
+5.790% 원본: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5680_낙폭보완_20261010
+72개 파일의 독립 보존 사본: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/preserved_5790
+본대회 운영 포인터: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/ACTIVE_CANDIDATE.json
+여전히 선택된 운영 모델: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_전구간_낙폭개선_20261010/runtime (capped_strong_90_25, 기존 4.996% 기준).
+이번 새 후보들은 오프라인 연구 비교 상태. 새 후보의 실서버 dry-run/실행/업로드를 완료했다고 하지 않음. 목표 미달 후보로 운영 버전을 자동 교체하지 않았음. 10/12 첫 제출 전 목표를 통과한 새 후보 확정 및 그 후보의 live adapter 검증은 아직 완료되지 않음.
+
+8. 파일 안내
+전체 비교: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/COMPARISON.json / /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/COMPARISON.csv
+모든 계좌 원장·입력·지표: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/experiments
+개별 거래 및 낙폭 귀속: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/DRAWDOWN_ATTRIBUTION.json / /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/TRADE_ATTRIBUTION.csv
+검증: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/VERIFICATION.json
+곡선 그림: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/COMPARISON_CURVES.png
+모델 학습 로그: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/*_TRAINING.json
+고정 목표/설정: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/EXPERIMENT_CONTRACT.json / /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/VARIANT_CONFIGS.json
+판정: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_5790_동반하락보완_20261010/FINAL_STATUS.json
+
+9. 전 구간 결과 (수익률% / 낙폭% / 회전율% / Sharpe)
+15_sessions_one_round_cancelled | runtime_baseline | 4.995951031 / 1.304187873 / 0.928095070 / 6.651483511 | 통과=False
+complete_11_sessions | runtime_baseline | 3.551135613 / 1.261624905 / 1.188883607 / 8.244299262 | 통과=True
+carried_account_11_sessions | runtime_baseline | 2.525254672 / 1.304187873 / 0.072359134 / 4.505697466 | 통과=True
+actual_validation_dates_replay | runtime_baseline | -0.352357742 / 1.197633142 / 6.841021333 / -2.857519833 | 통과=True
+15_sessions_one_round_cancelled | runtime_reference5680 | 5.680364201 / 1.678139278 / 0.923344559 / 7.748600897 | 통과=False
+complete_11_sessions | runtime_reference5680 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_reference5680 | 3.550780361 / 1.462082603 / 0.462367662 / 6.378780524 | 통과=False
+actual_validation_dates_replay | runtime_reference5680 | -0.250867131 / 1.265970650 / 6.681596164 / -1.870095007 | 통과=False
+15_sessions_one_round_cancelled | runtime_tail100_sector0 | 5.789768548 / 1.577395086 / 0.925388701 / 7.927195950 | 통과=False
+complete_11_sessions | runtime_tail100_sector0 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_tail100_sector0 | 3.657980082 / 1.454555575 / 0.465128581 / 6.601474448 | 통과=False
+actual_validation_dates_replay | runtime_tail100_sector0 | -0.262378664 / 1.265970650 / 6.642847127 / -1.959914802 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_moments_25 | 5.680364201 / 1.678139278 / 0.923344559 / 7.748600897 | 통과=False
+complete_11_sessions | runtime_joint_moments_25 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_joint_moments_25 | 3.550780361 / 1.462082603 / 0.462367662 / 6.378780524 | 통과=False
+actual_validation_dates_replay | runtime_joint_moments_25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_moments_50 | 5.666196180 / 1.692673101 / 0.923118447 / 7.723747878 | 통과=False
+complete_11_sessions | runtime_joint_moments_50 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_joint_moments_50 | 3.536897842 / 1.476648362 / 0.462062265 / 6.348227261 | 통과=False
+actual_validation_dates_replay | runtime_joint_moments_50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_moments_100 | 5.487656144 / 1.663230115 / 0.919438248 / 7.685319473 | 통과=False
+complete_11_sessions | runtime_joint_moments_100 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_joint_moments_100 | 3.361955598 / 1.447140678 / 0.457091605 / 6.244388256 | 통과=False
+actual_validation_dates_replay | runtime_joint_moments_100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_correlation_25 | 5.680958402 / 1.678139278 / 0.921686920 / 7.744108584 | 통과=False
+complete_11_sessions | runtime_joint_correlation_25 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_joint_correlation_25 | 3.551362588 / 1.462082603 / 0.460128774 / 6.374357684 | 통과=False
+actual_validation_dates_replay | runtime_joint_correlation_25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_correlation_50 | 5.666425003 / 1.692673101 / 0.922480014 / 7.722023646 | 통과=False
+complete_11_sessions | runtime_joint_correlation_50 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_joint_correlation_50 | 3.537122054 / 1.476648362 / 0.461199964 / 6.346533789 | 통과=False
+actual_validation_dates_replay | runtime_joint_correlation_50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_correlation_100 | 5.428046218 / 1.653249269 / 0.919551547 / 7.667025126 | 통과=False
+complete_11_sessions | runtime_joint_correlation_100 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_joint_correlation_100 | 3.303546883 / 1.437137900 / 0.457244632 / 6.203319588 | 통과=False
+actual_validation_dates_replay | runtime_joint_correlation_100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_noindividual_50 | 5.433337105 / 1.654135168 / 0.919541179 / 7.669024105 | 통과=False
+complete_11_sessions | runtime_joint_noindividual_50 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_joint_noindividual_50 | 3.308731152 / 1.438025745 / 0.457230630 / 6.207368430 | 통과=False
+actual_validation_dates_replay | runtime_joint_noindividual_50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_joint_noindividual_100 | 5.429216511 / 1.692110020 / 0.920918251 / 7.630264841 | 통과=False
+complete_11_sessions | runtime_joint_noindividual_100 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_joint_noindividual_100 | 3.304693592 / 1.476084045 / 0.459090571 / 6.165887273 | 통과=False
+actual_validation_dates_replay | runtime_joint_noindividual_100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_joint_moments_25 | 5.789768548 / 1.577395086 / 0.925388701 / 7.927195950 | 통과=False
+complete_11_sessions | runtime_intraday_joint_moments_25 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_intraday_joint_moments_25 | 3.657980082 / 1.454555575 / 0.465128581 / 6.601474448 | 통과=False
+actual_validation_dates_replay | runtime_intraday_joint_moments_25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_joint_moments_50 | 5.666425003 / 1.692673101 / 0.922480014 / 7.722023646 | 통과=False
+complete_11_sessions | runtime_intraday_joint_moments_50 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_intraday_joint_moments_50 | 3.537122054 / 1.476648362 / 0.461199964 / 6.346533789 | 통과=False
+actual_validation_dates_replay | runtime_intraday_joint_moments_50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_joint_moments_100 | 5.666425003 / 1.692673101 / 0.922480014 / 7.722023646 | 통과=False
+complete_11_sessions | runtime_intraday_joint_moments_100 | 3.737252722 / 1.258647099 / 1.180931039 / 8.695223760 | 통과=True
+carried_account_11_sessions | runtime_intraday_joint_moments_100 | 3.537122054 / 1.476648362 / 0.461199964 / 6.346533789 | 통과=False
+actual_validation_dates_replay | runtime_intraday_joint_moments_100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_joint_correlation_25 | 5.790175979 / 1.577395086 / 0.924253261 / 7.924005042 | 통과=False
+complete_11_sessions | runtime_intraday_joint_correlation_25 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_intraday_joint_correlation_25 | 3.658379302 / 1.454811566 / 0.463595000 / 6.598274784 | 통과=False
+actual_validation_dates_replay | runtime_intraday_joint_correlation_25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_joint_correlation_50 | 5.666425003 / 1.692673101 / 0.922480014 / 7.722023646 | 통과=False
+complete_11_sessions | runtime_intraday_joint_correlation_50 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_intraday_joint_correlation_50 | 3.537122054 / 1.476648362 / 0.461199964 / 6.346533789 | 통과=False
+actual_validation_dates_replay | runtime_intraday_joint_correlation_50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_joint_correlation_100 | 5.546505346 / 1.673083239 / 0.919333938 / 7.694543624 | 통과=False
+complete_11_sessions | runtime_intraday_joint_correlation_100 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_intraday_joint_correlation_100 | 3.419618919 / 1.457015453 / 0.456950719 / 6.275435709 | 통과=False
+actual_validation_dates_replay | runtime_intraday_joint_correlation_100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_risk2_joint50 | 4.420744932 / 1.473287899 / 0.937147707 / 6.300569979 | 통과=False
+complete_11_sessions | runtime_intraday_risk2_joint50 | 2.762797996 / 1.126594365 / 1.209948254 / 6.573870184 | 통과=False
+carried_account_11_sessions | runtime_intraday_risk2_joint50 | 2.316543904 / 1.313677484 / 0.481010876 / 4.409052052 | 통과=False
+actual_validation_dates_replay | runtime_intraday_risk2_joint50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_risk2_joint100 | 4.269965186 / 1.417419558 / 0.945589347 / 6.402338739 | 통과=False
+complete_11_sessions | runtime_intraday_risk2_joint100 | 2.974833099 / 1.195790755 / 1.190355027 / 7.138723128 | 통과=False
+carried_account_11_sessions | runtime_intraday_risk2_joint100 | 2.243375029 / 1.250166985 / 0.530268631 / 4.469425977 | 통과=False
+actual_validation_dates_replay | runtime_intraday_risk2_joint100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_risk4_joint50 | 3.945435351 / 1.262671293 / 0.920393103 / 6.522615815 | 통과=False
+complete_11_sessions | runtime_intraday_risk4_joint50 | 1.893461480 / 0.994342830 / 1.211171797 / 5.023187928 | 통과=False
+carried_account_11_sessions | runtime_intraday_risk4_joint50 | 2.292802839 / 1.262671293 / 0.467887742 / 4.729995052 | 통과=False
+actual_validation_dates_replay | runtime_intraday_risk4_joint50 | -0.314399613 / 1.265926836 / 6.461501541 / -2.367298414 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_risk4_joint100 | 3.681158877 / 1.245097377 / 0.916407637 / 6.345948068 | 통과=False
+complete_11_sessions | runtime_intraday_risk4_joint100 | 1.805090219 / 0.982673233 / 1.210885786 / 4.965438845 | 통과=False
+carried_account_11_sessions | runtime_intraday_risk4_joint100 | 2.230754567 / 1.245097377 / 0.493972069 / 4.734236502 | 통과=False
+actual_validation_dates_replay | runtime_intraday_risk4_joint100 | -0.320257255 / 1.258577114 / 6.473715818 / -2.422701043 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g1_b25 | 5.789768548 / 1.577395086 / 0.925388701 / 7.927195950 | 통과=False
+complete_11_sessions | runtime_worst3_g1_b25 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_worst3_g1_b25 | 3.657980082 / 1.454555575 / 0.465128581 / 6.601474448 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g1_b25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g1_b50 | 5.790175979 / 1.577395086 / 0.924253261 / 7.924005042 | 통과=False
+complete_11_sessions | runtime_worst3_g1_b50 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_worst3_g1_b50 | 3.658379302 / 1.454811566 / 0.463595000 / 6.598274784 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g1_b50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g1_b100 | 5.666425003 / 1.692673101 / 0.922480014 / 7.722023646 | 통과=False
+complete_11_sessions | runtime_worst3_g1_b100 | 3.737252722 / 1.258647099 / 1.180931039 / 8.695223760 | 통과=True
+carried_account_11_sessions | runtime_worst3_g1_b100 | 3.537122054 / 1.476648362 / 0.461199964 / 6.346533789 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g1_b100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g2_b25 | 4.429239825 / 1.473287899 / 0.934282448 / 6.182547866 | 통과=False
+complete_11_sessions | runtime_worst3_g2_b25 | 3.240076307 / 1.192165824 / 1.181008589 / 7.643988289 | 통과=False
+carried_account_11_sessions | runtime_worst3_g2_b25 | 2.324867615 / 1.294767637 / 0.477140915 / 4.309414484 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g2_b25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g2_b50 | 4.420744932 / 1.473287899 / 0.937147707 / 6.300569979 | 통과=False
+complete_11_sessions | runtime_worst3_g2_b50 | 2.874739521 / 1.195790755 / 1.181968712 / 6.633306134 | 통과=False
+carried_account_11_sessions | runtime_worst3_g2_b50 | 2.316543904 / 1.313677484 / 0.481010876 / 4.409052052 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g2_b50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g2_b100 | 4.360906100 / 1.430416716 / 0.936800288 / 6.450383984 | 통과=False
+complete_11_sessions | runtime_worst3_g2_b100 | 2.888668789 / 1.195790755 / 1.191540247 / 6.686797884 | 통과=False
+carried_account_11_sessions | runtime_worst3_g2_b100 | 2.315186382 / 1.268419906 / 0.509596621 / 4.552736204 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g2_b100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g4_b25 | 3.927089140 / 1.201790861 / 0.916396219 / 6.472772228 | 통과=False
+complete_11_sessions | runtime_worst3_g4_b25 | 1.946709160 / 1.060638959 / 1.213374678 / 4.902951607 | 통과=False
+carried_account_11_sessions | runtime_worst3_g4_b25 | 2.179202443 / 1.201790861 / 0.443562494 / 4.541266107 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g4_b25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g4_b50 | 3.699092983 / 1.206992555 / 0.910966296 / 6.313859706 | 통과=False
+complete_11_sessions | runtime_worst3_g4_b50 | 1.892468465 / 1.034054580 / 1.212253088 / 4.921316698 | 통과=False
+carried_account_11_sessions | runtime_worst3_g4_b50 | 2.075250765 / 1.206992555 / 0.460823572 / 4.439760706 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g4_b50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g4_b100 | 3.656827723 / 1.249911838 / 0.912482389 / 6.344912007 | 통과=False
+complete_11_sessions | runtime_worst3_g4_b100 | 1.709633207 / 1.059454037 / 1.178416199 / 4.590640164 | 통과=False
+carried_account_11_sessions | runtime_worst3_g4_b100 | 2.214137661 / 1.249911838 / 0.499284760 / 4.727003818 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g4_b100 | -0.260191376 / 1.209221122 / 6.330937943 / -2.030099250 | 통과=False
+15_sessions_one_round_cancelled | runtime_tail100_sector0_budget | 5.784063958 / 1.577395086 / 0.923072870 / 7.915189637 | 통과=False
+complete_11_sessions | runtime_tail100_sector0_budget | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_tail100_sector0_budget | 3.652390445 / 1.453537588 / 0.462000705 / 6.587028633 | 통과=False
+actual_validation_dates_replay | runtime_tail100_sector0_budget | -0.262378664 / 1.265970650 / 6.642847127 / -1.959914802 | 통과=False
+15_sessions_one_round_cancelled | runtime_intraday_joint_correlation_25_budget | 5.784523671 / 1.577395086 / 0.922020372 / 7.912291554 | 통과=False
+complete_11_sessions | runtime_intraday_joint_correlation_25_budget | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_intraday_joint_correlation_25_budget | 3.652840895 / 1.453794214 / 0.460579150 / 6.584155803 | 통과=False
+actual_validation_dates_replay | runtime_intraday_joint_correlation_25_budget | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g1_b25_budget | 5.784063958 / 1.577395086 / 0.923072870 / 7.915189637 | 통과=False
+complete_11_sessions | runtime_worst3_g1_b25_budget | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_worst3_g1_b25_budget | 3.652390445 / 1.453537588 / 0.462000705 / 6.587028633 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g1_b25_budget | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_worst3_g2_b50_budget | 4.405358162 / 1.473287899 / 0.922109317 / 6.280438798 | 통과=False
+complete_11_sessions | runtime_worst3_g2_b50_budget | 2.874739521 / 1.195790755 / 1.181968712 / 6.633306134 | 통과=False
+carried_account_11_sessions | runtime_worst3_g2_b50_budget | 2.301467195 / 1.313677484 / 0.460699284 / 4.382192188 | 통과=False
+actual_validation_dates_replay | runtime_worst3_g2_b50_budget | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_blend5_joint0 | 4.456239894 / 1.473287899 / 0.916431774 / 6.279753359 | 통과=False
+complete_11_sessions | runtime_sector_blend5_joint0 | 3.360500998 / 1.213281177 / 1.181005972 / 7.980870202 | 통과=False
+carried_account_11_sessions | runtime_sector_blend5_joint0 | 2.351323601 / 1.327350418 / 0.453030914 / 4.410812828 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend5_joint0 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_blend5_joint1 | 4.375220899 / 1.473287899 / 0.916391733 / 6.184308457 | 통과=False
+complete_11_sessions | runtime_sector_blend5_joint1 | 2.894850404 / 1.211833360 / 1.172855127 / 6.699541295 | 통과=False
+carried_account_11_sessions | runtime_sector_blend5_joint1 | 2.271937234 / 1.340489673 / 0.452976832 / 4.279555768 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend5_joint1 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_blend10_joint0 | 3.870151013 / 1.317536140 / 0.922059394 / 5.731085855 | 통과=False
+complete_11_sessions | runtime_sector_blend10_joint0 | 2.111196039 / 1.195790755 / 1.199035582 / 5.216405541 | 통과=False
+carried_account_11_sessions | runtime_sector_blend10_joint0 | 2.439252365 / 1.317536140 / 0.063312884 / 4.357569660 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend10_joint0 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_blend10_joint1 | 3.870151013 / 1.317536140 / 0.922059394 / 5.731085855 | 통과=False
+complete_11_sessions | runtime_sector_blend10_joint1 | 2.124413272 / 1.195790755 / 1.198827108 / 5.249014702 | 통과=False
+carried_account_11_sessions | runtime_sector_blend10_joint1 | 2.439252365 / 1.317536140 / 0.063312884 / 4.357569660 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend10_joint1 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_blend25_joint0 | 3.756269906 / 1.317536140 / 0.873570622 / 5.555500003 | 통과=False
+complete_11_sessions | runtime_sector_blend25_joint0 | 1.662442501 / 0.905356198 / 1.174991298 / 5.844281533 | 통과=False
+carried_account_11_sessions | runtime_sector_blend25_joint0 | 2.421721708 / 1.317536140 / 0.000000000 / 4.325737312 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend25_joint0 | -0.312882839 / 1.265970650 / 6.476559500 / -2.353160200 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_blend25_joint1 | 3.756269906 / 1.317536140 / 0.873570622 / 5.555500003 | 통과=False
+complete_11_sessions | runtime_sector_blend25_joint1 | 1.747335804 / 0.832987913 / 1.173310810 / 6.154618583 | 통과=False
+carried_account_11_sessions | runtime_sector_blend25_joint1 | 2.421721708 / 1.317536140 / 0.000000000 / 4.325737312 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend25_joint1 | -0.312882839 / 1.265970650 / 6.476559500 / -2.353160200 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_blend50_joint0 | 3.756269906 / 1.317536140 / 0.873570622 / 5.555500003 | 통과=False
+complete_11_sessions | runtime_sector_blend50_joint0 | 1.464790005 / 0.881835426 / 1.167780167 / 5.302611083 | 통과=False
+carried_account_11_sessions | runtime_sector_blend50_joint0 | 2.421721708 / 1.317536140 / 0.000000000 / 4.325737312 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend50_joint0 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=True
+15_sessions_one_round_cancelled | runtime_sector_blend50_joint1 | 3.756269906 / 1.317536140 / 0.873570622 / 5.555500003 | 통과=False
+complete_11_sessions | runtime_sector_blend50_joint1 | 1.464790005 / 0.881835426 / 1.167780167 / 5.302611083 | 통과=False
+carried_account_11_sessions | runtime_sector_blend50_joint1 | 2.421721708 / 1.317536140 / 0.000000000 / 4.325737312 | 통과=False
+actual_validation_dates_replay | runtime_sector_blend50_joint1 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=True
+15_sessions_one_round_cancelled | runtime_sector_additive25_joint0 | 5.784063958 / 1.577395086 / 0.923072870 / 7.915189637 | 통과=False
+complete_11_sessions | runtime_sector_additive25_joint0 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_sector_additive25_joint0 | 3.652390445 / 1.453537588 / 0.462000705 / 6.587028633 | 통과=False
+actual_validation_dates_replay | runtime_sector_additive25_joint0 | -0.208627134 / 1.265970650 / 6.822816066 / -1.540248715 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_additive25_joint1 | 5.666425003 / 1.692673101 / 0.922480014 / 7.722023646 | 통과=False
+complete_11_sessions | runtime_sector_additive25_joint1 | 3.737252722 / 1.258647099 / 1.180931039 / 8.695223760 | 통과=True
+carried_account_11_sessions | runtime_sector_additive25_joint1 | 3.537122054 / 1.476648362 / 0.461199964 / 6.346533789 | 통과=False
+actual_validation_dates_replay | runtime_sector_additive25_joint1 | -0.302859571 / 1.265970650 / 6.506584108 / -2.275215623 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_additive50_joint0 | 5.666425003 / 1.692673101 / 0.922480014 / 7.722023646 | 통과=False
+complete_11_sessions | runtime_sector_additive50_joint0 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_sector_additive50_joint0 | 3.537122054 / 1.476648362 / 0.461199964 / 6.346533789 | 통과=False
+actual_validation_dates_replay | runtime_sector_additive50_joint0 | -0.208627134 / 1.265970650 / 6.822816066 / -1.540248715 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_additive50_joint1 | 5.623761695 / 1.686018213 / 0.919233696 / 7.694095267 | 통과=False
+complete_11_sessions | runtime_sector_additive50_joint1 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_sector_additive50_joint1 | 3.495318462 / 1.469978851 / 0.456815328 / 6.302744288 | 통과=False
+actual_validation_dates_replay | runtime_sector_additive50_joint1 | -0.214687708 / 1.265970650 / 6.803379928 / -1.587560913 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_additive100_joint0 | 5.001835300 / 1.508584195 / 0.924665509 / 6.917573716 | 통과=False
+complete_11_sessions | runtime_sector_additive100_joint0 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_sector_additive100_joint0 | 3.190905504 / 1.508584195 / 0.367865302 / 5.712155921 | 통과=False
+actual_validation_dates_replay | runtime_sector_additive100_joint0 | -0.208627134 / 1.265970650 / 6.822816066 / -1.540248715 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector_additive100_joint1 | 5.072675325 / 1.508416493 / 0.922889910 / 6.999158035 | 통과=False
+complete_11_sessions | runtime_sector_additive100_joint1 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_sector_additive100_joint1 | 3.241329819 / 1.508416493 / 0.371501477 / 5.789447092 | 통과=False
+actual_validation_dates_replay | runtime_sector_additive100_joint1 | -0.208627134 / 1.265970650 / 6.822816066 / -1.540248715 | 통과=False
+15_sessions_one_round_cancelled | runtime_lossbound_daily_mass100 | 2.668974031 / 1.044296140 / 0.587270139 / 5.895222016 | 통과=False
+complete_11_sessions | runtime_lossbound_daily_mass100 | 1.157893110 / 1.216538202 / 0.658676515 / 3.111579361 | 통과=False
+carried_account_11_sessions | runtime_lossbound_daily_mass100 | 1.350403449 / 0.928831347 / 0.403702490 / 3.737564288 | 통과=False
+actual_validation_dates_replay | runtime_lossbound_daily_mass100 | -0.373637714 / 1.054888165 / 4.283144399 / -3.324835388 | 통과=False
+15_sessions_one_round_cancelled | runtime_lossbound_daily_mass90 | 3.217578672 / 1.373042349 / 0.536744794 / 5.176596561 | 통과=False
+complete_11_sessions | runtime_lossbound_daily_mass90 | 1.157893110 / 1.216538202 / 0.658676515 / 3.111579361 | 통과=False
+carried_account_11_sessions | runtime_lossbound_daily_mass90 | 1.542140089 / 1.276321308 / 0.000000000 / 3.242041322 | 통과=False
+actual_validation_dates_replay | runtime_lossbound_daily_mass90 | -0.411323568 / 1.190966852 / 4.096956208 / -3.335520422 | 통과=False
+15_sessions_one_round_cancelled | runtime_lossbound_initial2_mass100 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=False
+complete_11_sessions | runtime_lossbound_initial2_mass100 | 0.598207612 / 1.421483970 / 1.180697692 / 1.804147185 | 통과=False
+carried_account_11_sessions | runtime_lossbound_initial2_mass100 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=False
+actual_validation_dates_replay | runtime_lossbound_initial2_mass100 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=True
+15_sessions_one_round_cancelled | runtime_lossbound_initial2_mass90 | 1.096917597 / 1.926540174 / 0.844650051 / 1.927151896 | 통과=False
+complete_11_sessions | runtime_lossbound_initial2_mass90 | 2.265699207 / 1.102568616 / 1.072072073 / 6.277902602 | 통과=False
+carried_account_11_sessions | runtime_lossbound_initial2_mass90 | 0.771662306 / 1.926540174 / 0.000000000 / 1.767833733 | 통과=False
+actual_validation_dates_replay | runtime_lossbound_initial2_mass90 | 0.799950714 / 0.586829255 / 6.109307569 / 7.931472171 | 통과=True
+15_sessions_one_round_cancelled | runtime_lossbound_initial5_mass100 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=False
+complete_11_sessions | runtime_lossbound_initial5_mass100 | 0.691678402 / 1.690327978 / 1.172079069 / 1.950002513 | 통과=False
+carried_account_11_sessions | runtime_lossbound_initial5_mass100 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=False
+actual_validation_dates_replay | runtime_lossbound_initial5_mass100 | 0.000000000 / 0.000000000 / 0.000000000 / 0.000000000 | 통과=True
+15_sessions_one_round_cancelled | runtime_lossbound_initial5_mass90 | 1.134686479 / 1.944487640 / 0.846635806 / 1.971240800 | 통과=False
+complete_11_sessions | runtime_lossbound_initial5_mass90 | 2.064615051 / 1.619323967 / 1.075849148 / 4.931676334 | 통과=False
+carried_account_11_sessions | runtime_lossbound_initial5_mass90 | 0.730952312 / 1.944487640 / 0.000000000 / 1.655437730 | 통과=False
+actual_validation_dates_replay | runtime_lossbound_initial5_mass90 | 0.804313975 / 0.635190732 / 6.113069454 / 7.917146346 | 통과=True
+15_sessions_one_round_cancelled | runtime_confirmed_h3_sigma1_unbounded | 3.343547978 / 2.412039004 / 0.922805992 / 3.630819715 | 통과=False
+complete_11_sessions | runtime_confirmed_h3_sigma1_unbounded | 2.257889537 / 1.103129310 / 1.247963310 / 4.885371711 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h3_sigma1_unbounded | 0.616772091 / 2.412039004 / 0.065801842 / 0.956613162 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h3_sigma1_unbounded | -0.214140927 / 1.265806931 / 6.867023344 / -1.583907200 | 통과=False
+15_sessions_one_round_cancelled | runtime_confirmed_h3_sigma1_bounded | 3.497677167 / 1.450297590 / 0.641319444 / 5.153598446 | 통과=False
+complete_11_sessions | runtime_confirmed_h3_sigma1_bounded | 2.218797037 / 0.816219767 / 0.880160065 / 8.058535920 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h3_sigma1_bounded | 1.500730881 / 1.450297590 / 0.000000000 / 2.972527392 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h3_sigma1_bounded | -0.411323569 / 1.190966852 / 4.096956208 / -3.335520422 | 통과=False
+15_sessions_one_round_cancelled | runtime_confirmed_h3_sigma2_unbounded | 3.343547978 / 2.412039004 / 0.922805992 / 3.630819715 | 통과=False
+complete_11_sessions | runtime_confirmed_h3_sigma2_unbounded | 2.536174467 / 1.312422934 / 1.187640158 / 5.290686570 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h3_sigma2_unbounded | 0.616772091 / 2.412039004 / 0.065801842 / 0.956613162 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h3_sigma2_unbounded | -0.214140927 / 1.265806931 / 6.867023344 / -1.583907200 | 통과=False
+15_sessions_one_round_cancelled | runtime_confirmed_h3_sigma2_bounded | 3.497677167 / 1.450297590 / 0.641319444 / 5.153598446 | 통과=False
+complete_11_sessions | runtime_confirmed_h3_sigma2_bounded | 1.161911849 / 1.047439379 / 0.989674661 / 3.321640887 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h3_sigma2_bounded | 1.500730881 / 1.450297590 / 0.000000000 / 2.972527392 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h3_sigma2_bounded | -0.411323569 / 1.190966852 / 4.096956208 / -3.335520422 | 통과=False
+15_sessions_one_round_cancelled | runtime_confirmed_h5_sigma1_unbounded | 5.696648740 / 2.375626839 / 0.923569159 / 5.062823620 | 통과=False
+complete_11_sessions | runtime_confirmed_h5_sigma1_unbounded | 2.260459536 / 1.099421570 / 1.247932412 / 4.904401252 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h5_sigma1_unbounded | 0.644916151 / 2.375626839 / 0.028630546 / 1.000664125 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h5_sigma1_unbounded | -0.214097442 / 1.265806931 / 6.867023344 / -1.583546967 | 통과=False
+15_sessions_one_round_cancelled | runtime_confirmed_h5_sigma1_bounded | 2.864601891 / 1.450297590 / 0.553575224 / 4.313441524 | 통과=False
+complete_11_sessions | runtime_confirmed_h5_sigma1_bounded | 2.218797141 / 0.816219797 / 0.880160101 / 8.058536035 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h5_sigma1_bounded | 1.500730881 / 1.450297590 / 0.000000000 / 2.972527392 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h5_sigma1_bounded | -0.411323569 / 1.190966852 / 4.096956208 / -3.335520422 | 통과=False
+15_sessions_one_round_cancelled | runtime_confirmed_h5_sigma2_unbounded | 5.347407542 / 2.391065743 / 0.923627649 / 4.778208730 | 통과=False
+complete_11_sessions | runtime_confirmed_h5_sigma2_unbounded | 2.536174467 / 1.312422934 / 1.187640158 / 5.290686570 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h5_sigma2_unbounded | 0.629092447 / 2.391065743 / 0.024794454 / 0.976152513 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h5_sigma2_unbounded | -0.214097442 / 1.265806931 / 6.867023344 / -1.583546967 | 통과=False
+15_sessions_one_round_cancelled | runtime_confirmed_h5_sigma2_bounded | 3.497677167 / 1.450297590 / 0.641319444 / 5.153598446 | 통과=False
+complete_11_sessions | runtime_confirmed_h5_sigma2_bounded | 1.161911849 / 1.047439379 / 0.989674661 / 3.321640887 | 통과=False
+carried_account_11_sessions | runtime_confirmed_h5_sigma2_bounded | 1.500730881 / 1.450297590 / 0.000000000 / 2.972527392 | 통과=False
+actual_validation_dates_replay | runtime_confirmed_h5_sigma2_bounded | -0.411323569 / 1.190966852 / 4.096956208 / -3.335520422 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector5_add50 | 5.282837081 / 1.495074134 / 0.917926348 / 7.143839692 | 통과=False
+complete_11_sessions | runtime_sector5_add50 | 3.726615699 / 1.261624905 / 1.182643094 / 8.675172842 | 통과=True
+carried_account_11_sessions | runtime_sector5_add50 | 3.357241290 / 1.495074134 / 0.393258732 / 5.875636921 | 통과=False
+actual_validation_dates_replay | runtime_sector5_add50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector5_add100 | 1.117809762 / 1.597553132 / 0.866119415 / 1.394109891 | 통과=False
+complete_11_sessions | runtime_sector5_add100 | 1.010100373 / 1.443715270 / 1.174482693 / 1.790707690 | 통과=False
+carried_account_11_sessions | runtime_sector5_add100 | 0.436483445 / 1.597553132 / 0.000000000 / 0.755953677 | 통과=False
+actual_validation_dates_replay | runtime_sector5_add100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector5_initial5_sigma1_unbounded | 5.678190696 / 1.678139278 / 0.922461302 / 7.744092874 | 통과=False
+complete_11_sessions | runtime_sector5_initial5_sigma1_unbounded | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_sector5_initial5_sigma1_unbounded | 3.548650654 / 1.462082603 / 0.461174692 / 6.373375421 | 통과=False
+actual_validation_dates_replay | runtime_sector5_initial5_sigma1_unbounded | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector5_initial5_sigma1_bounded | 3.217578672 / 1.373042349 / 0.536744794 / 5.176596561 | 통과=False
+complete_11_sessions | runtime_sector5_initial5_sigma1_bounded | 1.157893110 / 1.216538202 / 0.658676515 / 3.111579361 | 통과=False
+carried_account_11_sessions | runtime_sector5_initial5_sigma1_bounded | 1.542140089 / 1.276321308 / 0.000000000 / 3.242041322 | 통과=False
+actual_validation_dates_replay | runtime_sector5_initial5_sigma1_bounded | -0.411323569 / 1.190966852 / 4.096956208 / -3.335520422 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector5_initial5_sigma2_unbounded | 5.678190696 / 1.678139278 / 0.922461302 / 7.744092874 | 통과=False
+complete_11_sessions | runtime_sector5_initial5_sigma2_unbounded | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_sector5_initial5_sigma2_unbounded | 3.548650654 / 1.462082603 / 0.461174692 / 6.373375421 | 통과=False
+actual_validation_dates_replay | runtime_sector5_initial5_sigma2_unbounded | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_sector5_initial5_sigma2_bounded | 3.217578672 / 1.373042349 / 0.536744794 / 5.176596561 | 통과=False
+complete_11_sessions | runtime_sector5_initial5_sigma2_bounded | 1.157893110 / 1.216538202 / 0.658676515 / 3.111579361 | 통과=False
+carried_account_11_sessions | runtime_sector5_initial5_sigma2_bounded | 1.542140089 / 1.276321308 / 0.000000000 / 3.242041322 | 통과=False
+actual_validation_dates_replay | runtime_sector5_initial5_sigma2_bounded | -0.411323569 / 1.190966852 / 4.096956208 / -3.335520422 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_new_only_unbudgeted | 5.789768548 / 1.577395086 / 0.925388701 / 7.927195950 | 통과=False
+complete_11_sessions | runtime_entryflow_new_only_unbudgeted | 2.906080203 / 1.250573554 / 1.191268053 / 7.267772401 | 통과=False
+carried_account_11_sessions | runtime_entryflow_new_only_unbudgeted | 3.657980082 / 1.454555575 / 0.465128581 / 6.601474448 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_new_only_unbudgeted | -0.559986779 / 1.265970650 / 6.483999132 / -4.261382646 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_new_only_budget | 5.784063958 / 1.577395086 / 0.923072870 / 7.915189637 | 통과=False
+complete_11_sessions | runtime_entryflow_new_only_budget | 2.906080203 / 1.250573554 / 1.191268053 / 7.267772401 | 통과=False
+carried_account_11_sessions | runtime_entryflow_new_only_budget | 3.652390445 / 1.453537588 / 0.462000705 / 6.587028633 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_new_only_budget | -0.559986779 / 1.265970650 / 6.483999132 / -4.261382646 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_all_unbudgeted | 5.500580291 / 1.796708668 / 0.922104792 / 7.497887933 | 통과=False
+complete_11_sessions | runtime_entryflow_all_unbudgeted | 2.768845603 / 1.249023579 / 1.194851158 / 6.903973347 | 통과=False
+carried_account_11_sessions | runtime_entryflow_all_unbudgeted | 3.374619308 / 1.580912542 / 0.460693172 / 6.057800675 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_all_unbudgeted | -0.739382011 / 1.265970650 / 6.500076169 / -5.705970860 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_all_budget | 5.500580291 / 1.796708668 / 0.922104792 / 7.497887933 | 통과=False
+complete_11_sessions | runtime_entryflow_all_budget | 2.768845603 / 1.249023579 / 1.194851158 / 6.903973347 | 통과=False
+carried_account_11_sessions | runtime_entryflow_all_budget | 3.374619308 / 1.580912542 / 0.460693172 / 6.057800675 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_all_budget | -0.739382011 / 1.265970650 / 6.500076169 / -5.705970860 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_pair_unbudgeted | 5.500580291 / 1.796708668 / 0.922104792 / 7.497887933 | 통과=False
+complete_11_sessions | runtime_entryflow_pair_unbudgeted | 2.768845603 / 1.249023579 / 1.194851158 / 6.903973347 | 통과=False
+carried_account_11_sessions | runtime_entryflow_pair_unbudgeted | 3.374619308 / 1.580912542 / 0.460693172 / 6.057800675 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_pair_unbudgeted | -0.739382011 / 1.265970650 / 6.500076169 / -5.705970860 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_pair_budget | 5.500580291 / 1.796708668 / 0.922104792 / 7.497887933 | 통과=False
+complete_11_sessions | runtime_entryflow_pair_budget | 2.768845603 / 1.249023579 / 1.194851158 / 6.903973347 | 통과=False
+carried_account_11_sessions | runtime_entryflow_pair_budget | 3.374619308 / 1.580912542 / 0.460693172 / 6.057800675 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_pair_budget | -0.739382011 / 1.265970650 / 6.500076169 / -5.705970860 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_new_only_current_session | 5.244861261 / 1.575502214 / 0.924021232 / 7.317419657 | 통과=False
+complete_11_sessions | runtime_entryflow_new_only_current_session | 2.829923654 / 1.248617009 / 1.196819899 / 7.059030706 | 통과=False
+carried_account_11_sessions | runtime_entryflow_new_only_current_session | 3.626171043 / 1.450207196 / 0.462406770 / 6.541127747 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_new_only_current_session | -0.559986779 / 1.265970650 / 6.483999132 / -4.261382646 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_all_current_session | 4.989677371 / 1.794097994 / 0.923316723 / 6.943451799 | 통과=False
+complete_11_sessions | runtime_entryflow_all_current_session | 2.768845603 / 1.249023579 / 1.194851158 / 6.903973347 | 통과=False
+carried_account_11_sessions | runtime_entryflow_all_current_session | 3.374911941 / 1.579279484 / 0.461455224 / 6.069155993 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_all_current_session | -0.739382011 / 1.265970650 / 6.500076169 / -5.705970860 | 통과=False
+15_sessions_one_round_cancelled | runtime_entryflow_pair_current_session | 4.989677371 / 1.794097994 / 0.923316723 / 6.943451799 | 통과=False
+complete_11_sessions | runtime_entryflow_pair_current_session | 2.768845603 / 1.249023579 / 1.194851158 / 6.903973347 | 통과=False
+carried_account_11_sessions | runtime_entryflow_pair_current_session | 3.374911941 / 1.579279484 / 0.461455224 / 6.069155993 | 통과=False
+actual_validation_dates_replay | runtime_entryflow_pair_current_session | -0.739382011 / 1.265970650 / 6.500076169 / -5.705970860 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h1_add50 | 3.116069289 / 1.203652766 / 0.923381457 / 5.229548497 | 통과=False
+complete_11_sessions | runtime_graph_h1_add50 | 3.581581782 / 1.089841919 / 1.180046831 / 8.938079951 | 통과=True
+carried_account_11_sessions | runtime_graph_h1_add50 | 1.629028995 / 1.203652766 / 0.011521271 / 3.525687438 | 통과=False
+actual_validation_dates_replay | runtime_graph_h1_add50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h1_add100 | 2.070496572 / 2.056801601 / 0.868495118 / 2.106842583 | 통과=False
+complete_11_sessions | runtime_graph_h1_add100 | 2.381018261 / 1.336462685 / 1.192207569 / 5.473201757 | 통과=False
+carried_account_11_sessions | runtime_graph_h1_add100 | 1.821056591 / 2.056801601 / 0.000000000 / 2.646440054 | 통과=False
+actual_validation_dates_replay | runtime_graph_h1_add100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h1_add200 | 1.831228249 / 2.190647866 / 0.921831731 / 1.896135270 | 통과=False
+complete_11_sessions | runtime_graph_h1_add200 | 1.650101064 / 1.535591706 / 1.182639566 / 3.399471433 | 통과=False
+carried_account_11_sessions | runtime_graph_h1_add200 | 1.587063724 / 2.190647866 / 0.074004617 / 2.357164665 | 통과=False
+actual_validation_dates_replay | runtime_graph_h1_add200 | -0.145155870 / 1.147856898 / 6.847087523 / -1.258311438 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h5_add50 | 1.532379612 / 1.741675360 / 0.923056435 / 2.242556319 | 통과=False
+complete_11_sessions | runtime_graph_h5_add50 | 3.006787532 / 1.030351341 / 1.183366820 / 7.337006441 | 통과=False
+carried_account_11_sessions | runtime_graph_h5_add50 | 0.960209060 / 1.741675360 / 0.006750535 / 1.963281927 | 통과=False
+actual_validation_dates_replay | runtime_graph_h5_add50 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h5_add100 | 2.069943440 / 2.052621531 / 0.867039851 / 2.110179902 | 통과=False
+complete_11_sessions | runtime_graph_h5_add100 | 2.381635715 / 1.336462685 / 1.191767460 / 5.475052754 | 통과=False
+carried_account_11_sessions | runtime_graph_h5_add100 | 1.825206539 / 2.052621531 / 0.000000000 / 2.656662339 | 통과=False
+actual_validation_dates_replay | runtime_graph_h5_add100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h5_add200 | 2.340064380 / 2.213893102 / 0.923960429 / 2.437805078 | 통과=False
+complete_11_sessions | runtime_graph_h5_add200 | 1.532476732 / 1.264016497 / 1.171516982 / 2.801892145 | 통과=False
+carried_account_11_sessions | runtime_graph_h5_add200 | 1.598351230 / 2.213893102 / 0.000000000 / 2.391641009 | 통과=False
+actual_validation_dates_replay | runtime_graph_h5_add200 | -0.207208933 / 1.215438019 / 6.789431860 / -1.729940061 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h1_blend5 | 5.621179958 / 1.685585778 / 0.919226739 / 7.694331342 | 통과=False
+complete_11_sessions | runtime_graph_h1_blend5 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_graph_h1_blend5 | 3.492788750 / 1.469545466 / 0.456805931 / 6.302067635 | 통과=False
+actual_validation_dates_replay | runtime_graph_h1_blend5 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h1_blend10 | 4.801318769 / 1.300569355 / 0.925117684 / 6.969923485 | 통과=False
+complete_11_sessions | runtime_graph_h1_blend10 | 3.715787453 / 1.197413280 / 1.177879120 / 9.025412667 | 통과=True
+carried_account_11_sessions | runtime_graph_h1_blend10 | 2.687174232 / 1.300569355 / 0.065023634 / 4.921225740 | 통과=True
+actual_validation_dates_replay | runtime_graph_h1_blend10 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_h1_blend25 | 3.870151013 / 1.317536140 / 0.922059394 / 5.731085855 | 통과=False
+complete_11_sessions | runtime_graph_h1_blend25 | 3.094927843 / 1.026623025 / 1.183367962 / 8.116099329 | 통과=False
+carried_account_11_sessions | runtime_graph_h1_blend25 | 2.439252365 / 1.317536140 / 0.063312884 / 4.357569660 | 통과=False
+actual_validation_dates_replay | runtime_graph_h1_blend25 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_blend5_complete_features | 5.621179958 / 1.685585778 / 0.919226739 / 7.694331342 | 통과=False
+complete_11_sessions | runtime_graph_blend5_complete_features | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_graph_blend5_complete_features | 3.492788750 / 1.469545466 / 0.456805931 / 6.302067635 | 통과=False
+actual_validation_dates_replay | runtime_graph_blend5_complete_features | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_blend5_complete_consensus | 3.039015706 / 1.176670593 / 0.881081504 / 6.574069255 | 통과=False
+complete_11_sessions | runtime_graph_blend5_complete_consensus | 1.554750404 / 0.983144775 / 0.997162325 / 4.806556076 | 통과=False
+carried_account_11_sessions | runtime_graph_blend5_complete_consensus | 1.715692704 / 1.176670593 / 0.800538620 / 4.628499827 | 통과=False
+actual_validation_dates_replay | runtime_graph_blend5_complete_consensus | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_blend10_complete_features | 5.391630408 / 1.689915554 / 0.922346659 / 7.971993712 | 통과=False
+complete_11_sessions | runtime_graph_blend10_complete_features | 3.715787453 / 1.197413280 / 1.177879120 / 9.025412667 | 통과=True
+carried_account_11_sessions | runtime_graph_blend10_complete_features | 3.303450093 / 1.474490621 / 0.456143688 / 6.153266390 | 통과=False
+actual_validation_dates_replay | runtime_graph_blend10_complete_features | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_blend10_complete_consensus | 3.039015706 / 1.176670593 / 0.881081504 / 6.574069255 | 통과=False
+complete_11_sessions | runtime_graph_blend10_complete_consensus | 1.525134836 / 0.983144775 / 0.997198310 / 4.700731243 | 통과=False
+carried_account_11_sessions | runtime_graph_blend10_complete_consensus | 1.715692704 / 1.176670593 / 0.800538620 / 4.628499827 | 통과=False
+actual_validation_dates_replay | runtime_graph_blend10_complete_consensus | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_blend25_complete_features | 4.604889365 / 1.099769549 / 0.920677220 / 8.998126503 | 통과=False
+complete_11_sessions | runtime_graph_blend25_complete_features | 3.094927843 / 1.026623025 / 1.183367962 / 8.116099329 | 통과=False
+carried_account_11_sessions | runtime_graph_blend25_complete_features | 3.261455955 / 1.099769549 / 0.854018548 / 7.831556550 | 통과=False
+actual_validation_dates_replay | runtime_graph_blend25_complete_features | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_graph_blend25_complete_consensus | 4.618403815 / 1.099769549 / 0.801052850 / 9.024967301 | 통과=False
+complete_11_sessions | runtime_graph_blend25_complete_consensus | 3.095024426 / 0.997489713 / 0.983818858 / 8.275550255 | 통과=False
+carried_account_11_sessions | runtime_graph_blend25_complete_consensus | 3.274796840 / 1.099769549 / 0.692447970 / 7.863950037 | 통과=False
+actual_validation_dates_replay | runtime_graph_blend25_complete_consensus | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_lossforce_1session_mass90 | 5.784063958 / 1.577395086 / 0.923072870 / 7.915189637 | 통과=False
+complete_11_sessions | runtime_lossforce_1session_mass90 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_lossforce_1session_mass90 | 3.652390445 / 1.453537588 / 0.462000705 / 6.587028633 | 통과=False
+actual_validation_dates_replay | runtime_lossforce_1session_mass90 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_lossforce_1session_mass100 | 5.683509386 / 1.577395086 / 0.873368886 / 7.673925218 | 통과=False
+complete_11_sessions | runtime_lossforce_1session_mass100 | 3.732413635 / 1.257806459 / 1.181799087 / 8.693456998 | 통과=True
+carried_account_11_sessions | runtime_lossforce_1session_mass100 | 3.553862167 / 1.435152326 / 0.394868052 / 6.303192671 | 통과=False
+actual_validation_dates_replay | runtime_lossforce_1session_mass100 | -0.312439488 / 1.265970650 / 6.474337094 / -2.349664418 | 통과=False
+15_sessions_one_round_cancelled | runtime_lossforce_3session_mass90 | 3.110743311 / 1.427593693 / 0.676397555 / 4.947117786 | 통과=False
+complete_11_sessions | runtime_lossforce_3session_mass90 | 1.157893110 / 1.216538202 / 0.658676515 / 3.111579361 | 통과=False
+carried_account_11_sessions | runtime_lossforce_3session_mass90 | 1.433005639 / 1.427593693 / 0.112484780 / 2.986503709 | 통과=False
+actual_validation_dates_replay | runtime_lossforce_3session_mass90 | -0.406198118 / 1.192476415 / 4.328137750 / -3.307417074 | 통과=False
+15_sessions_one_round_cancelled | runtime_lossforce_3session_mass100 | 2.661163242 / 1.044296140 / 0.655828715 / 6.033552772 | 통과=False
+complete_11_sessions | runtime_lossforce_3session_mass100 | 1.157893110 / 1.216538202 / 0.658676515 / 3.111579361 | 통과=False
+carried_account_11_sessions | runtime_lossforce_3session_mass100 | 1.342692973 / 0.874044564 / 0.496301087 / 3.828293047 | 통과=False
+actual_validation_dates_replay | runtime_lossforce_3session_mass100 | -0.369592251 / 1.056278767 / 4.553381634 / -3.354619991 | 통과=False

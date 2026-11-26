@@ -1,0 +1,61 @@
+ICAIF TradingAgent — 워크스테이션 최종 인계
+작성일: 2026-10-11 KST
+
+대상 채팅: ICAIF TradingAgent 통합 연구
+threadId: 01a12985-c73e-7a70-9b2f-98852e45d47c
+hostId: remote-control:env_e_6ab630c13a34832698470faa8444880d
+프로젝트: ICAIF_competition_TradingAgent
+폴더: /home/ssd-990/soobeenkim/icaif_competition_tradingagent_2026
+
+가장 최근 사용자 지시
+9번째 학습 실험까지만 하고 자동 연구를 멈춘다. 기존 후보를 보존하고 유료 API 0원을 유지한다. 원본·연구 결과·최종 검토를 이 원격 프로젝트에 이어받고, 실제 제출은 나중에 사용자가 이 워크스테이션에서 지시한다.
+이 문서를 읽는 것만으로 연구 재개·GPU 작업·하위 agent 생성·공식 업로드·주문이 승인되는 것은 아니다. 예전 자동 연구 승인 문서는 당시 기록으로 보존한다.
+
+추천 후보와 보존 위치
+runtime_partial_add50_conviction_reserve2
+source/competition-chat-20261008/outputs/DeepAries_동반하락_추가개선_20261011
+candidate identity: 25e1475c1a1e302f921c1c69d6aa1e20cfc19f0a15dd8dbc934d208be3dd3e36
+기존 코드·모델·인증서·원장·자료는 보존한다. 연구 모델로 자동 교체하지 않는다.
+
+추천의 근거와 한계
+같은 15거래일 모의 조건(2026-09-17~10-07, 104라운드)에서 최신 후보는 수익률6.020041%, Sharpe10.297634, 최대낙폭1.207137%, 평균 라운드 회전율0.922088%다. 기본 버전은 4.995951%, 6.651484, 1.304188%, 0.928095%다.
+6.020%는 개발 구간의 모의 결과이며 공식 대회 성적·순위·미래 우위를 보장하지 않는다. 신규 현금 시작 11일에서는 최신과 기본이 수익률3.551136%로 같았고, 10/8~9 반사실적 replay도 둘 다 -0.352358%였다.
+9회 실험은 2024 일별 진단의 대응3시드 비교에서 수익·Sharpe·낙폭·회전율 평균이 모두 악화해 기각했다. 연구 모델의 일별 성과를 기존 7라운드 후보와 직접 순위 비교하지 않는다. 새 학습은 종료했다.
+연결 단절 중 10회 문헌 검토가 완료됐지만 새 학습·추론·시험 평가0건이다. 이를 숨기거나 이력을 삭제하지 않는다.
+
+최종 검토 자료
+lab/trading-lab/final-review/FINAL_REVIEW_KO.txt
+lab/trading-lab/final-review/original-audit.json
+lab/trading-lab/final-review/live-replay-verification.json
+lab/trading-lab/final-review/ninth-audit.json
+lab/trading-lab/final-review/stop-verification.json
+lab/trading-lab/final-review/remote-candidate-smoke.json
+lab/trading-lab/final-review/final-review.html
+기존 두 채팅의 이전 텍스트 스냅샷: lab/trading-lab/chat-handoff/
+스냅샷은 과거 시점의 일부 텍스트 기록이다. UI 채팅의 무손실 병합이나 이후 대화의 자동 동기화를 뜻하지 않는다. 이 문서와 최종 검토가 최신 인계 기준이다.
+
+완료된 검증
+기존 보존 계약1,676파일 SHA 일치, 실행기17검사 PASS, 실제 입력 경로181결정 replay에서 비중 최대 차이0, 재시작8건·충돌 체결11건 처리 검증. 검토 중 실제 제출·주문·유료 모델 API 호출0건.
+LLM trend gate의 27부호 조합은 결정론적 fallback과 모두 같다. 현재 프롬프트의 독립 수익 기여는 확인되지 않았다. 모델·전략의 강점과 약점, 보조 모델이 실제 배분에 영향을 주지 않은 구간은 최종 보고서에 기록했다.
+
+지금 즉시 제출 가능한 상태가 아닌 이유
+1. 원본 official_runner 기본 경로는 유료 Camelhub Gemini2.5Flash 호출을 켠다. --no-llm-request와 --upload 조합은 차단된다. 원본을 그대로 실행하면서 0원이라고 주장하지 않는다.
+2. 워크스테이션의 기존 공식 후보 CPU 생성자 검사는 httpx 모듈 누락으로 차단됐다. 연구용 CUDA 환경의 성공은 공식 실행기 배포 완료가 아니다.
+3. 무료 외부 데이터의 공개성·해당 시점 이용 가능성·라이선스·공시, 주최 체결/종가와의 정합성, 원격 공식 실행 환경·인증 준비가 아직 남아 있다. 인증 자료를 채팅으로 요구하거나 보고서에 복사하지 않는다.
+사용자가 운영 준비를 별도로 지시하면 원본을 보존한 별도 0원 실행 경로와 환경을 마련하고, 업로드 없는 재현·일정·비중·수수료·복구 검사를 먼저 수행한다. 재학습·새 연구로 범위를 확대하지 않는다.
+
+중지 상태
+icaif-research.service inactive 및 disabled, service/control.json enabled=false, service/discovery-control.json enabled=false. 로컬 정기 점검 icaif PAUSED. icaif-dashboard.service active 유지.
+이 문서는 서비스를 재시작하지 않는다. 대시보드는 최종 검토 기록을 보여주며 연구 재개 권한을 갖지 않는다.
+
+대회 제출의 구분
+거래 점수는 대회 기간의 라운드별 실제 결정 제출로 쌓인다. 모델 파일이나 예전 목표 비중 하나를 최종일에 올리는 것과 다르다. 종료 후 최종 재현 자료 제출은 별도 절차다. 실제 제출을 준비할 때 공식 최신 규정·ET 일정·계좌·입력·유료 호출 차단을 다시 확인하고, 사용자의 그때 지시에 따른다.
+공식 근거: https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/rules.md
+https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/evaluation.md
+https://raw.githubusercontent.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/main/starter-kit/docs/llm_and_external_data.md
+
+채팅 전달 상태
+워크스테이션 파일 전달과 Codex 채팅 메시지 전달은 별개다. 현재 Codex 원격 채팅 조회가 실패하므로 채팅 수신·인계 완료를 확인하지 못했다. 기존 메시지 전송 시도도 확인 응답이 없었다. 파일 존재·해시는 별도 handoff-transfer-verification.json에서 확인한다.
+
+원격 채팅에서 이어받을 때 사용할 요청
+프로젝트 루트의 FINAL_SUBMISSION_HANDOFF_KO.txt와 lab/trading-lab/final-review/FINAL_REVIEW_KO.txt를 읽고 인계를 확인해. 자동 연구를 재개하지 말고 기존 후보와 유료 API 0원 조건을 보존해. 실제 제출은 나중에 내가 지시할 때 진행해.

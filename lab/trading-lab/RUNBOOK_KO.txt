@@ -1,0 +1,61 @@
+Trading Lab — 실제 자료와 독립 검토 화면
+
+실행
+  cd /Users/soobeenkim/Documents/Codex/2026-10-11/clau/outputs/trading-lab
+  python3 server.py --port 8765
+  http://127.0.0.1:8765
+
+데이터 연결
+  collector.py는 기존 competition의 FINAL_STATUS.json, COMPARISON.csv를
+  매 갱신마다 다시 읽습니다. 브라우저는 5초마다 화면 자료를 요청합니다.
+  pipeline-audit.json / validation-audit.json은 이번 하위 agent의 실제 검토입니다.
+  trace_reader.py가 있으면 최신 판단 추적을 허용된 항목만 추출합니다.
+  API는 /api/state 하나입니다. 임의 로컬 파일·계좌 식별자·인증키를 제공하지 않습니다.
+
+현재 운영 범위
+  사용자 선택: 현재 후보 보존 + 다른 기간의 재현성과 일반화 검증 우선.
+  원래 채팅: 2_ICAIF_competition_TradingAgent.
+  후보: runtime_partial_add50_conviction_reserve2.
+  이 화면의 수익률은 저장된 회고 실험 수익률입니다.
+  이번 작업은 독립 검산·처리 경로 점검·UI 구축입니다.
+  새 모델 학습·실제 대회 주문·자동운영은 시작하지 않았습니다.
+  화면 새로고침 자체가 학습을 실행하거나 Codex agent를 생성하지는 않습니다.
+
+이후 반복 실험에서 지킬 절차
+  1. 메인 agent가 후보·데이터 기간·체결/비용 가정·검증 기준을 먼저 고정합니다.
+     같은 데이터를 보고 선택한 이후에는 그 기간을 unseen으로 부르지 않습니다.
+  2. 실험 agent는 가설 하나, 예측되는 실패 원인, 평가 방법을 이벤트로 기록합니다.
+     후보마다 코드/모델 해시·실행 명령·환경·시드·실행 상태를 보존합니다.
+  3. 평가 agent가 같은 계좌 원장의 성과를 독립 계산합니다.
+     수익률·낙폭·회전율·거래비용과 각 기간의 baseline을 함께 비교합니다.
+  4. 검토 agent는 실험 agent에게 구체적 근거와 반례를 전달합니다.
+     실험 agent는 반례를 재현하고 수정/기각 이유를 답합니다.
+     실제 전달 메시지·수정·재평가 결과를 기록합니다. 추측 대화를 생성하지 않습니다.
+  5. 메인 agent는 실제 출력과 검산에 근거해 채택/기각합니다.
+     agent끼리 동의했다는 이유만으로 성공 판정을 내리지 않습니다.
+  6. 계산한 보조 신호와 실제 최종 비중에 적용된 신호를 구분합니다.
+     fallback/guard 때문에 baseline을 그대로 사용했다면 그 사실을 표시합니다.
+  7. 현재 동결 후보는 유지하고 별도 실험 폴더를 사용합니다.
+     새 미관측 데이터가 없으면 일반화 검증 완료로 처리하지 않습니다.
+
+활동 기록
+  events.jsonl: 실제 전달/관측된 이벤트. stdout 요약 대신 구조화된 기록을 사용합니다.
+  record_event.py: stdin으로 JSON을 받아 이벤트를 추가합니다.
+    필수 필드 from, type, text / 선택 필드 to, timestamp, experiment_id.
+  activity.json: agent별 running/completed/blocked/queued 상태와 현재 작업.
+    agent가 종료되면 상태를 갱신합니다. 실행하지 않은 작업은 queued로 표시합니다.
+  원래 competition의 COMPARISON.csv 갱신은 화면에 자동 반영됩니다.
+  새 실험이 다른 폴더를 쓰면 해당 근거 경로를 collector에 명시적으로 추가해야 합니다.
+
+현재 발견한 다음 검증 질문
+  - 6.020% 개선은 어느 판단에서 실제 보조 신호가 적용되어 발생했는가?
+  - cold11/10월8~9에서 최종 비중이 baseline과 같아지는 guard는 의도한 동작인가?
+  - Graph의 2025 RankIC가 음수인데 개발 기간 성과 개선을 일반화할 근거가 있는가?
+  - LLM 분류가 deterministic 규칙과 강제로 같다면 독립 수익 기여 주장이 가능한가?
+  - 이미 사용한 기간과 별도로, 동결 후 새 데이터에 baseline 대비 성과가 유지되는가?
+
+다음 학습 실험의 GPU/시간 예산은 아직 지정되지 않았습니다.
+추가 학습을 시작할 때 목표·계산 예산·미관측 평가 기간을 먼저 기록합니다.
+
+2026-10-11 실제 GPU pilot 추가
+유료 API 0원, Apple MPS 학습6개·전체15결과 완료. 진행은 challenger-pilot/progress.json, 전체 결과는 challenger-pilot/results.json. 2025는 이미 조사한 과거 기간의 일별 진단이며 공식 대회 점수와 직접 비교할 수 없습니다. 기존 후보는 보존했습니다. 연구 하위 agent는 이번 세션에서 실제 실행·교차 검토했으며 이 서버는 상태·결과를 표시합니다. 서버 자체가 영구 agent나 자동 무한 실험 서비스를 시작하지 않습니다.

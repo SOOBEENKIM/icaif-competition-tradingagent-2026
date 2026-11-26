@@ -1,0 +1,59 @@
+DeepAries 수익률 유지 및 다지표 개선 검증 결과
+선택 후보: neural_r75_o100_u94.9_prox
+실행 폴더: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/runtime
+모델 ID: 36384cdbd8adfa703592b4c32a9a49542194fc6cbaf41396af7477f610a565bc
+
+1. 판정과 범위
+15일 공통가격 모의대회에서 기존 수익률 이상, Sharpe 이상, 최대낙폭 이하, 회전율 이하를 모두 통과했다. Sharpe와 최대낙폭 변화는 사전에 정한 최소 개선폭을 넘었다. 실제 평균 주식 노출은 기준보다 높다. 세 평가 구간의 수익률도 각각 기준 이상이다.
+단, 11일 부분구간의 최대낙폭은 악화했다. 모든 구간에서 모든 지표를 개선한 후보라고 표시하지 않는다. 미래 본대회 성과 우위를 확정한 것도 아니다.
+
+2. 지표 (수익률·최대낙폭·회전율·노출 단위는 %)
+complete_11_sessions
+  cumulative_return: 2.956453176 -> 3.343967078
+  sharpe_ratio: 5.619577121 -> 5.872500749
+  maximum_drawdown: 1.291008391 -> 1.655093753
+  turnover: 1.247610905 -> 1.238234519
+  average_stock_exposure: 87.068396327 -> 93.141368593
+  total_fees: 958.468767747 -> 953.987507607
+  trade_rounds: 5.000000000 -> 2.000000000
+15_sessions_one_round_cancelled
+  cumulative_return: 4.938397757 -> 4.995951031
+  sharpe_ratio: 6.552937063 -> 6.651483511
+  maximum_drawdown: 1.324418260 -> 1.304187873
+  turnover: 0.928613378 -> 0.928095070
+  average_stock_exposure: 80.369380464 -> 82.442799379
+  total_fees: 973.856224888 -> 972.221907939
+  trade_rounds: 4.000000000 -> 4.000000000
+actual_validation_dates_replay
+  cumulative_return: -0.445965775 -> -0.352357742
+  sharpe_ratio: -3.630227834 -> -2.857519833
+  maximum_drawdown: 1.476201386 -> 1.197633142
+  turnover: 6.858041439 -> 6.841021333
+  average_stock_exposure: 85.801232714 -> 80.880354778
+  total_fees: 958.700570423 -> 956.363167669
+  trade_rounds: 4.000000000 -> 4.000000000
+
+3. 구현 변경
+원래 신경망 가중치와 위험계수0.5, 일별20일 수익률 사전분포·최근60개20일로그수익률 보정25%, 최근126일 LedoitWolf 공분산 혼합25%는 유지했다.
+조건부1일 예측을 statistical_prior/20 + encoder_residual + account_state_offset으로 분리하고 encoder_residual에0.75배, state_offset에1배를 적용했다. 신경망을 다시 학습한 결과가 아니라 추론 보정 강도 선택이다.
+주식 최대 예산을95%에서94.9%로0.1percentagepoint 조정했다. 실제 평균 주식 노출은80.369380%에서82.442799%로 높아졌다. 상한 조정만 적용한 residual100 대조군은 주된 기간 수익률을 높이지 못했다.
+배분은 cap0.3, 예산0.949, 실제 비용0.001의 L1 convex objective를 proximal solver로 계산한다. stationarity residual1e-10 기준을 확인하고, 실제 postfee NAV 식으로 gain>1e-9일 때만 TRADE한다. 하루 거래횟수 제한·최소 거래대금 규칙은 없다.
+LLM은 이전의 익명 숫자 사실/부호 분류를 유지한다. 이번 성능 실험은 deterministic fallback와 offline truth-table fixture를 사용했다. 외부 LLM 호출0회이며 독립적인 LLM 수익 기여를 주장하지 않는다.
+
+4. 평가와 검증
+같은100만 초기현금, 같은 정확한 OPEN·종가, 동일한 편도0.1% 비용, 공통 결측 라운드 전체 취소를 적용했다. 15일104구간·11일77구간·실제사전검증날짜14구간은 서로 독립적인 unseen 시험이 아니다. Oct8 R2의 입력이 없어 공통 HOLD 처리했다.
+현재105개 연구 비교(기준·대조·동일행동 별칭 포함)와 실행 버전2개를 완료했다. 과거에 본2026 데이터를 반복해 선택했으므로 추가 미관측 성과 증거로 부르지 않는다.
+연구 코드와 새 실행 agent의195개 판단·비중·성과를 재현했다. 관련35개 검사 통과. 초기 패키지 검사에서 누락된 schedule fixture와 context cache 스키마를 수정한 뒤 재검사했다.
+실서버 새로운 연결·새 가격수집·외부LLM 호출·실제업로드는 이번 수정에서0회다. 자동 운영은 시작하지 않았다.
+
+5. 보존과 주요 경로
+기존 고수익 기준: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_추가개선_20261010/runtime
+선택 config: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/runtime/agent/model_config.json
+신경망 checkpoint: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/runtime/agent/model.pt
+예측·배분 policy: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/runtime/agent/policy.py
+배분 solver: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/runtime/agent/proximal_allocation.py
+운영 runner: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/runtime/official_runner.py
+공유 API/LLM 예산·실행 잠금은 기존 고수익 runtime의 private/official을 사용한다. 새 버전에서 승인된 LLM 한도를 초기화하지 않는다.
+전체 비교·통과 검사: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/return_floor_audit.json
+기간별 원시 ledger·metrics_input·summary: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/experiments
+릴리스 설정·해시·검증 한계: /Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_수익유지_다지표개선_20261010/RELEASE_MANIFEST.json

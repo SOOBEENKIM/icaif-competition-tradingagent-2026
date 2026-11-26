@@ -1,0 +1,38 @@
+공식 원시 자료 GPU pilot 독립 검산
+
+판정: 회계·재현성 검산 PASS, 성능 개선 달성 미확인. 기존 후보를 보존한다.
+
+새로운 학습은 실제로 수행했다. 2021–23 학습 / 2024 선택·early stopping / 2025 고정 recipe 평가이며 train/valid/test 708/251/249개 origin이다. MPS 신경망 6개, CPU Ridge 1개, CPU LightGBM 3개, 모든 seed 평균 앙상블 3개, cash/equal31 2개로 총 15개 결과를 기록했다. 전체 실행 6.409821초, 유료 API 0원이다. 작은 shared MLP로 DPPP의 직접 포트폴리오 효용 아이디어를 적용했으며 원논문 재현이 아니다.
+
+훈련된 six neural checkpoint를 CPU에서 재추론한 비중은 MPS 저장 비중과 최대 2.551824e-7 차이다. 당시 MPS forward/backward smoke의 CPU forward 차이는 5.960464e-8, last-layer gradient 차이는 7.275958e-12이다. 이는 실제 모델 kernel과 학습 산출물에 대한 근거이며 독립 감사자가 GPU 학습을 다시 실행했다는 뜻은 아니다.
+
+15개 test 원장의 3,735기간 및 validation+test 총 7,500기간을 공통 평가 엔진을 호출하지 않고 검산했다. 실제 shares, cash, 양방향 매매 notional×0.001 수수료, post-fee target weights, 다음 open NAV, 마지막 관측 close mark를 재구성했다. cash/fee/NAV 오차는 0 USD, 지표 최대 오차 4.440892e-16이다. 저장 Ridge/LightGBM checkpoint 비중 재추론은 오차 0이다. train-only scaler의 mean/variance 오차 0, 실제 관측수는 train708×30과 일치한다.
+
+각 신경망 selected epoch와 Ridge/LightGBM config는 저장 validation history/grid에서 사전 선언한 validation Sharpe→수익→낮은MDD→낮은회전율 사전식 선택과 일치한다. 앙상블은 seed 20261010/11/12 모두를 동일 비중으로 평균했다. 각 recipe에 기록된 test 평가 1회이며 source control flow에서도 test가 epoch/config/seed 선택을 바꾸지 않는다. 이는 코드·기록에 대한 감사이고 별도 강제 정보흐름 격리의 증명은 아니다. 향후 2025 결과를 보고 이 기간을 대상으로 다시 탐색하면 selection reuse가 추가된다.
+
+cost-aware MLP ensemble은 수익 19.076619%, SR 0.997534, MDD 19.835956%, 평균 일회전율 2.747167%이다. equal31은 수익 20.244087%, SR 1.020143, MDD 20.307362%, 회전율 1.590058%이다. MLP는 수익 -1.167468pp, SR -0.022610, MDD -0.471406pp, 회전율 +1.157109pp로 낙폭만 개선한 trade-off다. 둘 중 어느 것도 네 지표에서 Pareto 우월하지 않다. 모든 learned model의 test 수익은 equal31보다 낮다. 원래 competition 후보 6.020%와 비교하거나 자동 승격할 근거가 아니다.
+
+학습 비용 목적식은 previous target holdings의 drift를 쓰고 이전 fee에 따른 cash/holdings 차이를 무시하는 근사다. 비용 포함 seed들의 training 평균 절대 일수익 차이는 1.73e-7~2.39e-7, 최대 2.64e-6이다. 비용0 학습은 exact 평가 .001 대비 의도적으로 gross/net 차이까지 포함한다. 감사자는 전체 native calendar에서 missing-origin HOLD와 명시된 stale valuation을 유지한 별도 회계 및 CPU 목적식으로 재계산했으며 저장 surrogate report와 최대 6.98e-10 차이다. 최종 성능은 근사 학습식이 아닌 exact fee 원장 기준이다.
+
+자료·시간 한계: 공식 공개 archive와 MIT metadata, 알려진 raw SHA256 일치가 로컬 raw-only 학습을 지원한다. 2025는 과거 이미 확인한 기간이므로 chronological OOS diagnostic이며 새로운 미관측 holdout이 아니다. 원시 naive timestamp의 bar start/end, corporate action, 실제 당시 publication/version은 검증되지 않았다. 전일 마지막 관측 raw bar 이후의 09:10 결정·09:30 open 체결은 보수적인 proxy 가정이다. 2024/2025 missing execution quote 및 stale valuation 0건이다. daily sqrt252와 일일 endpoint/MDD mark는 공식 7round sqrt1764 평가와 다르다. 전체 팀의 네 지표 평균 순위가 없으므로 공식 competition score라고 부르지 않는다.
+
+109개 run/model/input 파일의 감사 전후 SHA256이 동일하고 data/manifest/engine/runner는 사전등록 해시와 일치한다. 원본 후보 보존 여부는 root가 별도 5 sentinel 검사로 확인했다. 이번 감사는 frozen 실험 결과 검산이며 또 다른 학습 실험으로 집계하지 않는다.
+
+다음 단계: 후보를 유지하고, 공식 일정·quote·available_at가 명확한 별도 기간 및 동일 엔진 연결을 먼저 확보한다. 다음 모델 가설은 2024 등 개발 자료 안에서 선택하고 2025를 추가 tuning 목표로 삼지 않는다. 통계적으로 회전율 안정화와 노출 제어 가설을 사전등록한 뒤 동일 feature/allocator와 MLP regression ablation을 구분해야 직접 utility 접근의 역할을 확인할 수 있다. 좋은 성능을 보장하지 않는다.
+
+15개 실제 test 결과 (모두 일일 proxy):
+dppp_penalty0.001_seed20261010: 수익 19.18223% / Sharpe 1.002224 / MDD 19.90067% / 평균 일회전율 2.49240% / 수수료 $6454.94
+dppp_penalty0.001_seed20261011: 수익 19.29429% / Sharpe 1.005679 / MDD 19.86481% / 평균 일회전율 2.75705% / 수수료 $7157.61
+dppp_penalty0.001_seed20261012: 수익 18.65492% / Sharpe 0.980304 / MDD 19.75259% / 평균 일회전율 3.32577% / 수수료 $8639.22
+dppp_penalty0_seed20261010: 수익 19.53387% / Sharpe 1.003346 / MDD 20.12806% / 평균 일회전율 3.07025% / 수수료 $8008.91
+dppp_penalty0_seed20261011: 수익 20.08061% / Sharpe 1.015328 / MDD 20.26518% / 평균 일회전율 1.89343% / 수수료 $4908.96
+dppp_penalty0_seed20261012: 수익 20.04182% / Sharpe 1.015949 / MDD 20.21618% / 평균 일회전율 1.87130% / 수수료 $4852.13
+ridge: 수익 19.97754% / Sharpe 1.005860 / MDD 20.33687% / 평균 일회전율 3.01657% / 수수료 $7847.21
+shallow_lgbm_seed20261010: 수익 20.12223% / Sharpe 1.012547 / MDD 20.30542% / 평균 일회전율 3.77672% / 수수료 $9671.30
+shallow_lgbm_seed20261011: 수익 19.79998% / Sharpe 0.999936 / MDD 20.37887% / 평균 일회전율 3.80739% / 수수료 $9752.79
+shallow_lgbm_seed20261012: 수익 20.08161% / Sharpe 1.010234 / MDD 20.27859% / 평균 일회전율 3.77495% / 수수료 $9650.56
+dppp_penalty0.001_ensemble: 수익 19.07662% / Sharpe 0.997534 / MDD 19.83596% / 평균 일회전율 2.74717% / 수수료 $7132.05
+dppp_penalty0_ensemble: 수익 19.97097% / Sharpe 1.015195 / MDD 20.19560% / 평균 일회전율 1.99184% / 수수료 $5169.39
+shallow_lgbm_ensemble: 수익 20.03512% / Sharpe 1.008986 / MDD 20.31814% / 평균 일회전율 3.67296% / 수수료 $9397.70
+cash: 수익 0.00000% / Sharpe 0.000000 / MDD 0.00000% / 평균 일회전율 0.00000% / 수수료 $0.00
+equal31: 수익 20.24409% / Sharpe 1.020143 / MDD 20.30736% / 평균 일회전율 1.59006% / 수수료 $4108.90

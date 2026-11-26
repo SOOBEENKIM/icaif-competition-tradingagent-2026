@@ -1,0 +1,51 @@
+DeepAries + LightGBM 앙상블 및 agent 개선 검증 결과
+2026-10-10T13:30:44.846210+00:00
+
+판정: 구현·오프라인 비교를 완료했지만 모든 교체 조건을 만족한 개선 후보는 0개입니다. 기존 4.995951031% 본대회 버전과 ACTIVE_CANDIDATE.json은 보존했습니다.
+실험 폴더는 연구용입니다. 여기서 본대회 운영을 시작하지 마세요. 기존 본대회 실행 순서는 변경하지 않았습니다.
+
+실제로 수행한 내용
+LightGBM4.7.0: 수익률 회귀와 Lambdarank 순위 모델, 각각3설정×2seed. 2021~2023 학습,2024 설정 선택·크기 보정,2024까지 재학습 후2025 회고 평가,2025까지 최종 재학습.2026 정답으로 학습하지 않았습니다.
+입력66개: 완성30분봉 수익률·범위·거래량·나이·라운드,10개 종목 메타 지표,시장 집계,완료 일봉1/5/20일 요약,종목ID. 예측: 다음 거래일 같은 :30 시각의 종목 상대 로그수익률. 앙상블 직전 단순수익률로 변환합니다.
+DeepAries의 시장 평균 예측을 유지한5/10/25% 혼합,측정된 LightGBM 신호를 추가하는25/50/100% 방식,seed 불일치·신뢰도로 신호를 제한하고 비용 후 효용을 확인하는 agent,기존 판단보다 두 예측에서 모두 나을 때만 변경하는 agent를 비교했습니다.
+기존 버전 포함 22개 설정×4구간. 현금·동일비중·Diffolio·통계전략의3구간 비교도 완료. 총100개 요약표.
+매 라운드 재판단. 하루1회 거래 강제 규칙 없음. 비용 매수·매도 각각0.1%,직전 실제 보유량 및 비용 차감 후NAV 방정식으로 계산. 기존 배분 한도·상한·현금 상태·결측 처리 동일.
+
+대표 비교: 수익률/샤프/최대낙폭/회전율(수익률·낙폭·회전율은 %)
+15_sessions_one_round_cancelled
+  runtime_baseline: 4.995951% / 6.651484 / 1.304188% / 0.928095%; 평균 주식노출 82.4428%
+  runtime_ensemble05_agent: 5.680364% / 7.748601 / 1.678139% / 0.923345%; 평균 주식노출 80.0193%
+complete_11_sessions
+  runtime_baseline: 3.551136% / 8.244299 / 1.261625% / 1.188884%; 평균 주식노출 82.8318%
+  runtime_ensemble05_agent: 3.732414% / 8.693457 / 1.257806% / 1.181799%; 평균 주식노출 82.8845%
+carried_account_11_sessions
+  runtime_baseline: 2.525255% / 4.505697 / 1.304188% / 0.072359%; 평균 주식노출 92.6875%
+  runtime_ensemble05_agent: 3.550780% / 6.378781 / 1.462083% / 0.462368%; 평균 주식노출 92.4068%
+actual_validation_dates_replay
+  runtime_baseline: -0.352358% / -2.857520 / 1.197633% / 6.841021%; 평균 주식노출 80.8804%
+  runtime_ensemble05_agent: -0.250867% / -1.870095 / 1.265971% / 6.681596%; 평균 주식노출 76.4751%
+
+해석
+5% 혼합+agent는15일 수익률이 높아졌지만 최대낙폭이 악화되어 탈락했습니다.11일 현금 초기화 구간은4개 지표 모두 개선했으나,그 결과만으로 채택하지 않았습니다. 기존 판단을 보존하는 안전한 agent는 성과도 대부분 동일하여 개선으로 인정하지 않았습니다.
+회귀 모델:2024 RankIC=0.018327,2025 RankIC=0.048412. 순위 모델:2024 RankIC=0.018554,2025 RankIC=0.016770. 낮은 값이며 최신 모델이라는 이유로 강한 예측력을 전제하지 않았습니다.
+LLM의 설정·프롬프트·연결은 기존 버전을 보존했습니다. 이번은 숫자 모델/agent만 분리한 실험이며 새 LLM 호출은0회입니다. 기존 규칙과 동등한 regime fallback으로 비교하여 LLM이 별도 수익을 만들었다고 주장하지 않습니다.
+
+검증과 한계
+완성봉·미래봉·결측·중복·잘못된OHLCV·미완료 입력 검사,재시작 판단 동일성,비중 상한,학습 정답 연도,기존 파일SHA와활성 후보 불변 검사를 통과했습니다. 모델286KB(회귀2seed),첫 판단 약0.02초이며 전체 시장 수집 시간은 이 수치에 포함되지 않습니다.
+15일: GS9/22r5 체결가 누락으로 모든 정책에서 같은 라운드 전체를 제외한104개 기간.11일:9/23부터77개 기간,현금 초기화와기존 계좌 이어받기를 별도 비교.사전검증2일:공식 체결·종점 가격14개 기간,10/8r2입력 없음으로 모든 정책HOLD.
+Diffolio 기준 전략은 기존 비교 입력을 사용하며,사전검증2일의2026거시 입력은 갱신되지 않았습니다. 같은 가격·비용의 제한된 기준 비교이며 최신Diffolio실전입력을 완전 재현한 평가로 주장하지 않습니다.
+LightGBM 역사적 가격은 제공 일봉 기준으로 정규화한 :30봉이며 주최 피드와 동일하다고 검증되지 않았습니다. 일부 사전검증분봉은 사후 재조회 자료라 당시 배포본임을 보증하지 못합니다. 불완전한30분 창은 대체하지 않고 기존DeepAries로 돌아갑니다.
+기존DeepAries는2021~2025 재학습 모델이므로2024에서 두 모델의 오차 상관을 새 검증처럼 측정하지 않았습니다.2026 비교와 추가 설정은 이미 본 자료를 사용하는 회고적 개발이며 미래 우월성을 보장하지 않습니다.
+
+파일
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_LightGBM_앙상블_20261010/lightgbm_h7.joblib
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_LightGBM_앙상블_20261010/lightgbm_rank_h7.joblib
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_LightGBM_앙상블_20261010/candidate_policy.py
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_LightGBM_앙상블_20261010/ALL_MODELS_COMPARISON.csv
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_LightGBM_앙상블_20261010/COMPARISON_ALL.json
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_LightGBM_앙상블_20261010/VERIFICATION.json
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_LightGBM_앙상블_20261010/DEPLOYMENT_GATE.json
+
+본대회: 기존 최신 버전 운영 경로와10/12 실행 명령을 그대로 유지합니다.
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_전구간_낙폭개선_20261010/runtime
+/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/본대회_10월12일_실행순서.txt

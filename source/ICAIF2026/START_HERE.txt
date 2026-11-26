@@ -1,0 +1,17 @@
+ICAIF 로컬 작업 폴더
+
+프로젝트 경로: /Users/soobeenkim/Projects/ICAIF2026
+
+VS Code의 Open Folder 대화상자에서 Command+Shift+G를 누르고 위 경로를 붙여 넣으세요.
+이 폴더를 통째로 열면 data, notebooks, vendor, docs를 함께 볼 수 있습니다.
+원본 데이터: data/raw/hourly_market_data_2021_2026.parquet
+데이터 점검 notebook: notebooks/01_inspect_market_data.ipynb
+공식 starter kit: vendor/starter-kit/
+검토 보고서: docs/ICAIF2026_dot_plan.html
+
+Python 환경은 아직 설치하지 않았습니다. 다음 단계는 이 폴더의 .venv를 준비하고 notebook kernel로 선택하는 것입니다.
+등록·실제 제출·dot 예약은 아직 하지 않았습니다.
+
+이 폴더는 Desktop/Documents/iCloud Drive 바깥에 만들었습니다.
+다른 동기화 프로그램을 따로 설정하지 않았다면 일반 로컬 작업 폴더로 사용할 수 있습니다.
+기존 준비 파일은 원래 위치에도 남아 있습니다.

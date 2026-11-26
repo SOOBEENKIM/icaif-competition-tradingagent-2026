@@ -1,0 +1,10 @@
+test_all_missing_is_explicit (__main__.Tests.test_all_missing_is_explicit) ... ok
+test_full_node_contract_equals_original (__main__.Tests.test_full_node_contract_equals_original) ... ok
+test_masked_node_poison_and_permutation (__main__.Tests.test_masked_node_poison_and_permutation) ... ok
+test_missing_duplicate_invalid_and_future (__main__.Tests.test_missing_duplicate_invalid_and_future) ... ok
+test_variable_caps_against_independent_solver (__main__.Tests.test_variable_caps_against_independent_solver) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.952s
+
+OK

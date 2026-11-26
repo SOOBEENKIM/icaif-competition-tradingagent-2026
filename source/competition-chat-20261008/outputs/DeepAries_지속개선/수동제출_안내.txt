@@ -1,0 +1,74 @@
+2026-10-08 첫 Validation 라운드 수동 제출
+
+실행 준비 상태
+- 공개 실서버 일정 GET 조회 성공: 2026-10-08 21:08:46 KST.
+- 현재 라운드 validation-2026-10-08-r1, 마감22:10 KST(그 시각 제외), 체결22:30 KST.
+- 실계좌 인증·실시간 데이터 수집·최신 입력 dry-run은 사용자의 숨김 입력 후 확인합니다. 아직 성공으로 표시하지 않습니다.
+- 로컬 검사: 공식 JSON 스키마, 슬롯·마감·보유량 변경·종목 상한 오류 차단, HOLD, POST 차단 통과.
+- 기존181개 모델 판단 재실행: 투자비중 최대 차이0. 새 모델 학습이나 정책 변경은 하지 않았습니다.
+
+1. 보관한 키 준비
+개인 홈페이지 API token(CODABENCH_TOKEN), 등록 결과의 TEAM_ID, 원래 TEAM_TOKEN, Twelve Data API key를 준비합니다.
+모두 아래 명령을 실행한 본인 터미널에 숨김 입력합니다. 채팅에 보내지 않습니다.
+개인 홈페이지 API token과 팀 token은 서로 다른 값입니다.
+
+2. 터미널에서 다음 두 줄 실행
+cd '/Users/soobeenkim/Documents/Codex/2026-10-08/https-app-notion-com-p-2026/outputs/DeepAries_지속개선/agent'
+/Users/soobeenkim/Projects/ICAIF2026/.venv-generative-v4/bin/python prepare_manual.py --phase validation --round-id validation-2026-10-08-r1 --remaining-credits 30
+
+기존 로컬 Python 환경을 사용하므로 새 설치가 필요 없습니다.
+Homepage personal API token → Registered TEAM_ID → Original TEAM_TOKEN 순서로 숨김 입력합니다.
+SERVER_CONNECTION_OK가 나오면 해당 홈페이지 계정의 참가 상태, 팀 계좌 접근, 라운드와 슬롯 조회가 통과한 것입니다.
+현금·보유종목 수·마감·체결 시각을 보여줍니다. 계좌가 다르거나 접근 오류가 나면 진행하지 않습니다.
+다음 Twelve Data 키를 숨김 입력하고 PREPARE를 입력합니다.
+첫 라운드는21:40 KST부터30종목 분봉을 수집하며, 정상 응답 시 대략4~6분 뒤 추론과 JSON 검사를 마칩니다.21:50까지 준비·업로드를 마치는 것을 목표로 합니다. 실제 소요시간은 응답 지연에 따라 달라집니다.
+열린 제출 창에서 지금 즉시 수집하려면 명령 끝에 --start-now를 붙입니다.
+이미 기다리는 프로세스는 Ctrl+C로 중단한 후 --start-now를 붙여 재실행해야 즉시 수집합니다.
+예: python prepare_manual.py --phase validation --round-id validation-2026-10-08-r1 --remaining-credits 30 --start-now
+수집 중에는 COLLECTING_INPUT과 completed:1~30 진행 상태가 표시됩니다.30개 수집 이후에도 추론·검사가 남아 있으므로 READY_FOR_MANUAL_UPLOAD가 나와야 제출할 수 있습니다.
+첫 라운드는 미국 정규장 개장 전이며 prepost=false 입력이므로 직전 정규장 데이터를 사용합니다. 이후 라운드는 마감12분 전부터 수집합니다.
+개인 홈페이지 API token/Twelve Data 키는 파일에 저장하지 않습니다.
+TEAM_TOKEN은 제출 파일에 필수이므로 private 폴더의 credential/decision.json에 권한0600으로 저장합니다.
+기존 파일이 있다면 --credentials /기존/credentials.json --checkpoint /기존/checkpoint.json 옵션을 사용할 수 있습니다.
+기존 pending 업로드를 복구해야 한다면 원래 client checkpoint를 보존하고 중복 제출하지 않습니다.
+
+3. 출력 판정
+READY_FOR_MANUAL_UPLOAD: 실계좌를 두 번 대조하고, 최신 입력 추론·공식 JSON 검사·빈 슬롯 검사까지 통과했습니다.
+출력의 file은 업로드할 파일의 정확한 절대경로입니다.
+기본 경로:
+agent/manual_private/validation/rounds/validation-2026-10-08-r1/decision.json
+이 파일은 개인정보인 팀 토큰을 포함합니다. 비중이나 필드를 손으로 고치지 않습니다.
+HOLD_NO_UPLOAD: 이번 라운드는 업로드하지 않습니다. 기존 보유를 유지합니다. 0비중 JSON을 임의로 올리지 않습니다.
+Stopped/오류: 검증 통과가 아니므로 올리지 않습니다. 키가 없는 마지막 상태 메시지만 공유할 수 있습니다.
+
+4. 직접 업로드
+https://hackathon2.deepintomlf.ai/competitions/99/#/participate-tab
+등록에 사용한 계정으로 로그인하고 My Submissions에서 제출합니다.
+현재 실제 홈페이지 Phase 명칭은 ICAIF26 TRADING AGENT COMPETITION이며 통합 Phase ID120입니다.
+파일 선택에서 생성된 decision.json 한 개를 고릅니다. 모델.pt/agent ZIP/final_submission.json은 이번 라운드 제출 파일이 아닙니다.
+서버 업로드 접수시각이22:10 KST보다 빨라야 합니다. 가능하면22:05 전에 완료합니다.
+로그인 전 화면에서는 실제 업로드 버튼을 볼 수 없었으므로 로그인 후 버튼 문구는 별도 확인 대상입니다.
+
+5. 접수·체결 확인
+접수 기록의 라운드가 validation-2026-10-08-r1인지 확인합니다.
+처리 중/PENDING이면 재업로드하지 않습니다. 첫 창 안 시도가 INVALID여도 슬롯이 소진될 수 있습니다.
+결과에서 validation_status=VALID, selection_status=SELECTED를 확인합니다.
+22:30 KST 체결 및 처리 후 execution_status=EXECUTED와 계좌 보유량/현금 변화를 확인합니다.
+인터넷/처리 지연으로 즉시 보이지 않아도 같은 파일을 다시 제출하지 않습니다.
+등록 token을 잃어버렸다면 register.json을 재제출해 새 token을 얻을 수 없습니다.
+
+6. 이후 라운드
+모델 한 번 업로드로 모든 라운드가 자동 실행되는 구조가 아닙니다.
+같은 로컬 모델을 유지하며 매 라운드 agent가 판단합니다. 이 수동 명령은 한 라운드만 준비합니다.
+다음 라운드는 --round-id를 바꾸어 실행하고, TRADE면 새 라운드용 파일을 올리며 HOLD면 올리지 않습니다.
+10/8 ET의 한국시간 마감:10/8 22:10,23:25 /10/9 00:25,01:25,02:25,03:25,04:25.
+사용할 시간표는 실행기에서 조회한 실서버 일정이 우선입니다.
+다음 거래일에는 직전 일봉이 필요합니다. 현재 패키지는10/7 일봉을 포함하므로10/8 첫 날 갱신은 필요하지 않습니다.
+10/9 ET 시작 전에 다음을 실행합니다(추가30 credits):
+python refresh_context.py --context-dir context --before-session 2026-10-09 --remaining-credits 30
+이후 --round-id validation-2026-10-09-r1을 사용합니다.
+Official은 --phase official과 official-... round-id를 쓰며 별도계좌로 시작합니다. 현재 명령은 Validation용입니다.
+
+공식 근거
+https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/guide.md
+https://github.com/DeepIntoStreams/2026ICAIF_Trading_Agent_Competition/blob/main/starter-kit/docs/automatic_submission.md

@@ -1,0 +1,4 @@
+interface:
+  display_name: "ICAIF 라운드 체결·수익률 알림"
+  short_description: "본대회 매 라운드의 거래·HOLD·수익률·현금 비중을 확인하고 알립니다"
+  default_prompt: "$icaif-round-notifier를 사용해 연결된 워크스테이션의 본대회 결과를 확인하고 매 라운드 알림 예약과 첫 전송을 검증해줘."
