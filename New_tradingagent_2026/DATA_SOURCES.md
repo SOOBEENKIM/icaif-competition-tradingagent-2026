@@ -1,6 +1,7 @@
 # data/ 재구축 안내
 
 `data/` 폴더(약 4.7GB)는 이 저장소에 포함되어 있지 않습니다. 원본 서버 사본은 2026-11-26에 삭제되었습니다.
+학습·검증·대회 라운드 입력용 원자료 묶음은 [Google Drive](https://drive.google.com/file/d/1Xu886edC75MS_YBx5_xrpGTMR7J3F8vv/view?usp=drive_link)에 있습니다(구성은 최상위 `README.md` 참고).
 아래 출처와 스크립트로 다시 받을 수 있습니다. 각 외부 데이터셋의 원래 README는
 `data/raw/external/<출처>/<리비전>/` 아래에 보존해 두었습니다.
 
